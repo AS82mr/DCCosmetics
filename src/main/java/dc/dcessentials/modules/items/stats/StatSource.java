@@ -7,6 +7,8 @@ public enum StatSource {
     ACCESSORIES("Accessories"),
     KEYSTONE("Keystone"),
     ACTIVE_PET("Active Pet"),
+    TAMING_BOND("Taming Bond"),
+    CLEARANCE_LEVEL("Clearance Level"),
     SCROLLS("Scrolls");
 
     private final String displayName;
@@ -29,6 +31,8 @@ public enum StatSource {
             case "ACCESSORIES", "ACCESSORY", "AMULET", "CLOAK", "GLOVES" -> ACCESSORIES;
             case "KEYSTONE", "TESSERACT" -> KEYSTONE;
             case "ACTIVE_PET", "PET", "PETS" -> ACTIVE_PET;
+            case "TAMING_BOND", "TAMING", "BATTLE_BOND", "BOND" -> TAMING_BOND;
+            case "CLEARANCE_LEVEL", "CLEARANCE", "DC_LEVEL", "LEVEL" -> CLEARANCE_LEVEL;
             case "SCROLLS", "SCROLL", "SOCKETS" -> SCROLLS;
             default -> {
                 try {

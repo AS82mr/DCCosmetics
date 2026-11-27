@@ -84,6 +84,10 @@ public class CitizensNpcListener implements Listener {
             }
         }
 
+        var rsm = DCCosmetics.getInstance().getRandomScriptsManager();
+        if (rsm != null && rsm.getCasinoClubAiService() != null) {
+            rsm.getCasinoClubAiService().notifyStorylineInteraction(charId, player.getLocation());
+        }
         dialogueEngine.interact(player, charId);
     }
 

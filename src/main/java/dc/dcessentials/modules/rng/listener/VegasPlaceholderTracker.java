@@ -1,7 +1,10 @@
 package dc.dcessentials.modules.rng.listener;
 
+import com.github.Shimado.vegasapi.VegasAPI;
+import com.github.Shimado.vegasapi.api.DataStorage;
+import com.github.Shimado.vegasapi.instances.stats.CasinoGameModeStats;
+import com.github.Shimado.vegasapi.instances.stats.PlayerStats;
 import dc.dccosmetics.DCCosmetics;
-import dc.dcessentials.core.util.DCMessage;
 import me.clip.placeholderapi.PlaceholderAPI;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -14,23 +17,26 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.scheduler.BukkitTask;
 
+import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Robust Placeholder-Based Vegas Casino Tracker.
- *
- * Tracks player Vegas stats directly via native PlaceholderAPI placeholders:
- * - %vegas_victories% -> Awards 3x TRIPLE Casino RNG XP on victory
- * - %vegas_defeats%   -> Awards 1x BASE Casino RNG XP on defeat
- * - %vegas_bonuses%   -> Awards 3x TRIPLE Casino RNG XP on bonus
- * - %vegas_draws%     -> Awards 1x BASE Casino RNG XP on draw
- *
- * Fully decoupled from internal Vegas class implementations, making it 100%
- * robust against version discrepancies.
+ * Always-on Vegas Stats Watchdog & Guaranteed Fallback:
+ * - Never stopped by VegasHookHandler; dedupes cleanly whenever VegasVictoryHook fired within 5s.
+ * - Reads exact unformatted double/int stats directly from VegasAPI.getDataStorage().getPlayerStats(uuid)
+ *   first (immune to Vegas "Currency format enabled: true" $1.5K PAPI formatting), with suffix-aware
+ *   PlaceholderAPI parsing as secondary fallback.
+ * - Excludes P2P / zero-edge modes (Poker, Holdem, TicTacToe, Jackpot) via per-mode stats delta.
  */
 public class VegasPlaceholderTracker implements Listener {
+
+    private static final int[] CASINO_WIN_MILESTONES = {5, 15, 30, 75, 150, 300};
+    private static final Pattern MONEY_TOKEN_PATTERN = Pattern.compile("([0-9]+(?:\\.[0-9]+)?)\\s*([kKmMbBtT]?)");
 
     private static class VegasSnapshot {
         int victories;
@@ -39,34 +45,39 @@ public class VegasPlaceholderTracker implements Listener {
         int draws;
         double wonMoney;
         double lostMoney;
+        final Map<String, Integer> modeGames = new HashMap<>();
 
-        VegasSnapshot(int v, int d, int b, int dr, double won, double lost) {
+        VegasSnapshot(int v, int d, int b, int dr, double won, double lost, Map<String, Integer> modes) {
             this.victories = v;
             this.defeats = d;
             this.bonuses = b;
             this.draws = dr;
             this.wonMoney = won;
             this.lostMoney = lost;
+            if (modes != null) {
+                this.modeGames.putAll(modes);
+            }
         }
     }
 
     private static final Map<UUID, VegasSnapshot> snapshots = new ConcurrentHashMap<>();
-    private static BukkitTask periodicTask = null;
+    private static volatile BukkitTask periodicTask = null;
+    private static volatile boolean eventsRegistered = false;
 
-    public static void start() {
-        if (Bukkit.getPluginManager().getPlugin("PlaceholderAPI") == null) {
-            DCCosmetics.getInstance().getLogger().warning("[DCEssentials] PlaceholderAPI not found. Vegas tracker inactive.");
+    public static synchronized void start() {
+        if (!eventsRegistered) {
+            Bukkit.getPluginManager().registerEvents(new VegasPlaceholderTracker(), DCCosmetics.getInstance());
+            eventsRegistered = true;
+        }
+
+        if (periodicTask != null && !periodicTask.isCancelled()) {
             return;
         }
 
-        Bukkit.getPluginManager().registerEvents(new VegasPlaceholderTracker(), DCCosmetics.getInstance());
-
-        // Initialize baseline snapshots for currently online players
         for (Player p : Bukkit.getOnlinePlayers()) {
             samplePlayer(p, true);
         }
 
-        // Periodic check every 20 ticks (1 second)
         periodicTask = Bukkit.getScheduler().runTaskTimer(
                 DCCosmetics.getInstance(),
                 () -> {
@@ -77,10 +88,10 @@ public class VegasPlaceholderTracker implements Listener {
                 20L, 20L
         );
 
-        DCCosmetics.getInstance().getLogger().info("[DCEssentials] Vegas Placeholder Tracker initialized (1s poll + on-action checks active).");
+        DCCosmetics.getInstance().getLogger().info("[DCEssentials] VegasStats Watchdog active (1s live deduped poll).");
     }
 
-    public static void stop() {
+    public static synchronized void stop() {
         if (periodicTask != null) {
             periodicTask.cancel();
             periodicTask = null;
@@ -89,92 +100,166 @@ public class VegasPlaceholderTracker implements Listener {
     }
 
     /**
-     * Samples player's Vegas placeholders and awards RNG progress on deltas.
-     * @param initOnly if true, records current values without awarding progress (baseline)
+     * Samples player's Vegas stats and awards RNG progress only when VegasVictoryHook did not
+     * already handle the round in the last 5 seconds.
      */
     public static void samplePlayer(Player player, boolean initOnly) {
         if (player == null || !player.isOnline()) return;
 
         UUID uuid = player.getUniqueId();
-
         try {
-            String vStr = PlaceholderAPI.setPlaceholders(player, "%vegas_victories%");
-            String dStr = PlaceholderAPI.setPlaceholders(player, "%vegas_defeats%");
-            String bStr = PlaceholderAPI.setPlaceholders(player, "%vegas_bonuses%");
-            String drStr = PlaceholderAPI.setPlaceholders(player, "%vegas_draws%");
-            String wStr = PlaceholderAPI.setPlaceholders(player, "%vegas_won_money%");
-            String lStr = PlaceholderAPI.setPlaceholders(player, "%vegas_lost_money%");
+            int curV;
+            int curD;
+            int curB;
+            int curDr;
+            double curWon;
+            double curLost;
+            Map<String, Integer> curModes = new HashMap<>();
 
-            // If PlaceholderAPI doesn't recognize the placeholder, it returns the string unchanged
-            if (vStr.contains("%vegas_")) return;
+            PlayerStats direct = resolveDirectStats(uuid);
+            if (direct != null) {
+                curV = direct.getVictories();
+                curD = direct.getDefeats();
+                curB = direct.getBonuses();
+                curDr = direct.getDraws();
+                curWon = direct.getWonMoney();
+                curLost = direct.getLostMoney();
+                Map<String, CasinoGameModeStats> gameMap = direct.getCasinoGameStats();
+                if (gameMap != null) {
+                    for (Map.Entry<String, CasinoGameModeStats> e : gameMap.entrySet()) {
+                        if (e.getKey() != null && e.getValue() != null) {
+                            curModes.put(e.getKey().toUpperCase(Locale.ROOT), e.getValue().getGamesPlayed());
+                        }
+                    }
+                }
+            } else {
+                if (Bukkit.getPluginManager().getPlugin("PlaceholderAPI") == null) return;
+                String vStr = PlaceholderAPI.setPlaceholders(player, "%vegas_victories%");
+                if (vStr == null || vStr.contains("%vegas_")) return;
+                String dStr = PlaceholderAPI.setPlaceholders(player, "%vegas_defeats%");
+                String bStr = PlaceholderAPI.setPlaceholders(player, "%vegas_bonuses%");
+                String drStr = PlaceholderAPI.setPlaceholders(player, "%vegas_draws%");
+                String wStr = PlaceholderAPI.setPlaceholders(player, "%vegas_won_money%");
+                String lStr = PlaceholderAPI.setPlaceholders(player, "%vegas_lost_money%");
 
-            int curV = parseIntSafe(vStr);
-            int curD = parseIntSafe(dStr);
-            int curB = parseIntSafe(bStr);
-            int curDr = parseIntSafe(drStr);
-            double curWon = parseDoubleSafe(wStr);
-            double curLost = parseDoubleSafe(lStr);
+                curV = (int) Math.round(parseFormattedNumber(vStr));
+                curD = (int) Math.round(parseFormattedNumber(dStr));
+                curB = (int) Math.round(parseFormattedNumber(bStr));
+                curDr = (int) Math.round(parseFormattedNumber(drStr));
+                curWon = parseFormattedNumber(wStr);
+                curLost = parseFormattedNumber(lStr);
+            }
 
             VegasSnapshot old = snapshots.get(uuid);
-
             if (old == null || initOnly) {
-                // Initialize baseline
-                snapshots.put(uuid, new VegasSnapshot(curV, curD, curB, curDr, curWon, curLost));
+                snapshots.put(uuid, new VegasSnapshot(curV, curD, curB, curDr, curWon, curLost, curModes));
                 return;
             }
 
-            // ── 1. Victory Check (3x Multiplier) ─────────────────────────
+            // Guard against async SQLite load spike after login (0 -> historical total)
+            if (old.victories == 0 && old.defeats == 0 && old.bonuses == 0
+                    && (curV > 3 || curD > 3 || curB > 3)) {
+                updateSnapshot(old, curV, curD, curB, curDr, curWon, curLost, curModes);
+                return;
+            }
+
+            // Dedup: direct VegasVictoryHook already handled this round
+            if (VegasHookHandler.wasRecentlyHookTriggered(uuid, 5000L)) {
+                updateSnapshot(old, curV, curD, curB, curDr, curWon, curLost, curModes);
+                return;
+            }
+
+            // Exclude if all newly completed games were excluded P2P modes (Poker/Holdem/TicTacToe/Jackpot)
+            if (!curModes.isEmpty() && onlyExcludedModesAdvanced(old.modeGames, curModes)) {
+                updateSnapshot(old, curV, curD, curB, curDr, curWon, curLost, curModes);
+                return;
+            }
+
+            var rng = DCCosmetics.getInstance().getRngManager();
+            var pity = DCCosmetics.getInstance().getPityManager();
+            var dcXpSvc = DCCosmetics.getInstance().getDcXpService();
+
             if (curV > old.victories) {
-                int deltaV = curV - old.victories;
-                double deltaWon = Math.max(0, curWon - old.wonMoney);
-                int baseXp = (int) Math.max(30, Math.min(250, Math.round(30 + deltaWon * 0.15)));
-                int finalXp = (baseXp * 3) * deltaV; // 3x Win Bonus
-
-                DCCosmetics.getInstance().getRngManager().processAction(player, "casino", 25.0, finalXp, "casino", null);
-                DCMessage.sendGeneral(player, "Casino Victory recorded! Awarded &#FFFFFF+" + finalXp + " Casino RNG XP &#0CBF93(&b3x Win Bonus&#0CBF93)!");
+                int deltaV = Math.min(3, curV - old.victories);
+                double deltaWon = Math.max(0.0, curWon - old.wonMoney);
+                if (deltaWon >= 50.0) {
+                    int baseXp = (int) Math.min(1200, Math.round(2.5 * Math.sqrt(deltaWon)));
+                    int finalXp = (int) Math.max(1, Math.round(baseXp * 2.0 * deltaV));
+                    if (rng != null) rng.processAction(player, "casino", 25.0, finalXp, "casino", null);
+                    if (pity != null) pity.processAction(player, "crates");
+                    if (dcXpSvc != null) {
+                        dcXpSvc.incrementFeatCounter(player, "dir_casino_house_wins", deltaV,
+                                CASINO_WIN_MILESTONES, 35, "Verified House Table Victory");
+                    }
+                }
             }
 
-            // ── 2. Defeat Check (1x Base Multiplier) ─────────────────────
             if (curD > old.defeats) {
-                int deltaD = curD - old.defeats;
-                double deltaLost = Math.max(0, curLost - old.lostMoney);
-                int baseXp = (int) Math.max(25, Math.min(200, Math.round(25 + deltaLost * 0.1))) * deltaD;
-
-                DCCosmetics.getInstance().getRngManager().processAction(player, "casino", 0.0, baseXp, "casino", null);
-                DCMessage.sendGeneral(player, "Casino Defeat recorded. Awarded &#FFFFFF+" + baseXp + " Casino RNG XP &#0CBF93(Base Progress).");
+                int deltaD = Math.min(3, curD - old.defeats);
+                double deltaLost = Math.max(0.0, curLost - old.lostMoney);
+                if (deltaLost >= VegasHookHandler.MIN_WAGER_GATE) {
+                    int baseXp = (int) Math.min(540, Math.round(2.5 * Math.sqrt(deltaLost) * 0.45)) * deltaD;
+                    if (rng != null) rng.processAction(player, "casino", 0.0, Math.max(1, baseXp), "casino", null);
+                    if (pity != null) pity.processAction(player, "crates");
+                }
             }
 
-            // ── 3. Bonus Check (3x Multiplier) ───────────────────────────
             if (curB > old.bonuses) {
-                int deltaB = curB - old.bonuses;
-                int xp = 100 * deltaB;
-                DCCosmetics.getInstance().getRngManager().processAction(player, "casino", 25.0, xp, "casino", null);
-                DCMessage.sendGeneral(player, "Casino Bonus recorded! Awarded &#FFFFFF+" + xp + " Casino RNG XP &#0CBF93!");
+                int deltaB = Math.min(3, curB - old.bonuses);
+                double deltaWon = Math.max(0.0, curWon - old.wonMoney);
+                if (deltaWon >= 50.0) {
+                    int xp = (int) Math.min(1500, Math.round(2.5 * Math.sqrt(deltaWon) * 1.25)) * deltaB;
+                    if (rng != null) rng.processAction(player, "casino", 12.0, Math.max(1, xp), "casino", null);
+                    if (pity != null) pity.processAction(player, "crates");
+                }
             }
 
-            // ── 4. Draw Check (1x Multiplier) ────────────────────────────
-            if (curDr > old.draws) {
-                int deltaDr = curDr - old.draws;
-                int xp = 30 * deltaDr;
-                DCCosmetics.getInstance().getRngManager().processAction(player, "casino", 0.0, xp, "casino", null);
-            }
-
-            // Update snapshot
-            old.victories = curV;
-            old.defeats = curD;
-            old.bonuses = curB;
-            old.draws = curDr;
-            old.wonMoney = curWon;
-            old.lostMoney = curLost;
-
+            updateSnapshot(old, curV, curD, curB, curDr, curWon, curLost, curModes);
         } catch (Throwable ignored) {}
+    }
+
+    private static PlayerStats resolveDirectStats(UUID uuid) {
+        try {
+            DataStorage ds = VegasAPI.getDataStorage();
+            return ds != null ? ds.getPlayerStats(uuid) : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static boolean onlyExcludedModesAdvanced(Map<String, Integer> oldModes, Map<String, Integer> curModes) {
+        boolean anyAllowed = false;
+        boolean anyExcluded = false;
+        for (Map.Entry<String, Integer> e : curModes.entrySet()) {
+            int prev = oldModes.getOrDefault(e.getKey(), 0);
+            if (e.getValue() > prev) {
+                if (VegasHookHandler.isExcludedModeName(e.getKey())) {
+                    anyExcluded = true;
+                } else {
+                    anyAllowed = true;
+                }
+            }
+        }
+        return anyExcluded && !anyAllowed;
+    }
+
+    private static void updateSnapshot(VegasSnapshot s, int v, int d, int b, int dr,
+                                       double won, double lost, Map<String, Integer> modes) {
+        s.victories = v;
+        s.defeats = d;
+        s.bonuses = b;
+        s.draws = dr;
+        s.wonMoney = won;
+        s.lostMoney = lost;
+        if (modes != null && !modes.isEmpty()) {
+            s.modeGames.clear();
+            s.modeGames.putAll(modes);
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
-        Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> {
-            samplePlayer(event.getPlayer(), true);
-        }, 10L);
+        Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> samplePlayer(event.getPlayer(), true), 40L);
     }
 
     @EventHandler
@@ -185,36 +270,36 @@ public class VegasPlaceholderTracker implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onInventoryClick(InventoryClickEvent event) {
         if (event.getWhoClicked() instanceof Player player) {
-            // Trigger quick sampling after player clicks in a casino inventory
-            Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> {
-                samplePlayer(player, false);
-            }, 3L);
+            Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> samplePlayer(player, false), 5L);
         }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onInteract(PlayerInteractEvent event) {
-        // Trigger quick sampling on table/machine interact
         Player player = event.getPlayer();
-        Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> {
-            samplePlayer(player, false);
-        }, 5L);
+        Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> samplePlayer(player, false), 6L);
     }
 
-    private static int parseIntSafe(String s) {
-        if (s == null) return 0;
+    static double parseFormattedNumber(String s) {
+        if (s == null || s.isBlank()) return 0.0;
+        String cleaned = s.replace(",", "").replace("$", "").trim();
         try {
-            return Integer.parseInt(s.trim().replace(",", ""));
-        } catch (Exception e) {
-            return 0;
-        }
-    }
+            return Double.parseDouble(cleaned);
+        } catch (NumberFormatException ignored) {}
 
-    private static double parseDoubleSafe(String s) {
-        if (s == null) return 0.0;
+        Matcher m = MONEY_TOKEN_PATTERN.matcher(cleaned);
+        if (!m.find()) return 0.0;
         try {
-            return Double.parseDouble(s.trim().replace(",", ""));
-        } catch (Exception e) {
+            double val = Double.parseDouble(m.group(1));
+            String suffix = m.group(2).toUpperCase(Locale.ROOT);
+            return switch (suffix) {
+                case "K" -> val * 1_000.0;
+                case "M" -> val * 1_000_000.0;
+                case "B" -> val * 1_000_000_000.0;
+                case "T" -> val * 1_000_000_000_000.0;
+                default -> val;
+            };
+        } catch (NumberFormatException e) {
             return 0.0;
         }
     }

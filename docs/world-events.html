@@ -23,13 +23,14 @@
         <span class="page-toc-label">On this page:</span>
         <a class="toc-chip" href="#sec-events">World Cycles &amp; Mini-Events</a>
         <a class="toc-chip" href="#sec-dcnpc">DCNPC Pipeline, Warps &amp; RNG</a>
+        <a class="toc-chip" href="#sec-bastions">Frontier Bastions &amp; Siege</a>
       </div>
 
       <section class="wiki-sec" id="sec-events">
-        <h2>Rotating World Cycles &amp; Mini-Events (<code>events.yml</code>)</h2>
+        <h2>Rotating World Cycles &amp; Random Scripts Modules (<code>Events/</code> &amp; <code>RandomScripts/</code>)</h2>
         <div class="grid-2">
           <div class="box">
-            <h3>3-Realm Hub Cycle</h3>
+            <h3>3-Realm Hub Cycle (<code>Events/events.yml</code>)</h3>
             <ul>
               <li><strong>Sanctuary Dawn</strong> (<code>spawn_main</code> &middot; <code>180m</code>): Prime sunlit hub world.</li>
               <li><strong>The Void Convergence</strong> (<code>spawn_bw</code> &middot; <code>60m</code>): Monochrome realm with crow flocks, dimensional rifts, and +25% shadow drops.</li>
@@ -38,11 +39,17 @@
             </ul>
           </div>
           <div class="box">
-            <h3>Scheduled Mini-Events</h3>
+            <h3>Mini-Events, VIP Lounge &amp; Butler Room Service</h3>
             <ul>
               <li><strong>Colosseum King of the Hill</strong> (<code>colosseum_koth</code>): 20m every 120m &middot; double PvP honor (<code>/warp colosseum</code>).</li>
               <li><strong>Skill EXP Surge</strong> (<code>adapt_exp_surge</code>): 30m every 180m &middot; global 2x Skill XP.</li>
               <li><strong>Supersonic IceBoat Rally</strong> (<code>iceboat_rally</code>): 15m every 90m &middot; drift circuit (<code>/warp iceboat</code>).</li>
+              <li><strong>VIP Casino &amp; VIP Club Concierges (<code>CasinoVipService</code>):</strong> Native WorldGuard enforcement on <code>vip_casino</code> (<code>lowercity</code>) with physical knockback, vehicle/pearl interception, seamless double-crouch VIP floor elevator between the ground casino surface (<code>~Y 130</code>) and elevated VIP bridge (<code>~Y 137–138</code>) across the <code>vip_casino</code> XZ footprint, and two separate Citizens Concierge NPCs configured in <code>Events/casino_vip.yml</code>: <strong>NPC #858</strong> (VIP Casino Concierge: formal titles, entry auras, Velvet High-Roller Elixir Bar &amp; 6 VIP Casino Butlers) and <strong>NPC #934</strong> (VIP Club Concierge at the Velvet Club entrance: playful Club Nicknames, Club Vibes, Midnight Velvet Shot Bar &amp; 7 Club Hostesses incl. <code>Kat</code>, <code>Sienna</code> &amp; <code>Roxie</code>), persisted across SQLite/MySQL in <code>dce_casino_vip_players</code>.</li>
+              <li><strong>Casino Butler, Floor Staff Wand &amp; Club Service (<code>CasinoButlerService</code> &amp; <code>CasinoStaffService</code>):</strong> Supports <code>standard</code>, <code>vip</code>, <code>club</code>, <code>vipclub</code>, and <code>dancers</code> (stage door) stations triggered by ringing a <code>scifi_bedroom_decoration_lamp</code> table bell (marked with small-font floating holograms). Supports 1x/5x orders plus <code>Shift+Right-Click</code> full-stack (<code>64x</code>) Vegas Chip purchases and a bottom-bar <strong>Cash Out Chips</strong> tray switch to redeem Vegas Chips back into Coins. Also includes the <strong>Casino Butler Wand</strong> (<code>/casinobutler wand [table|vip|standing]</code>) to convert stationary Citizens NPCs into <strong>Table Staff</strong>, <strong>VIP Table Staff</strong>, or <strong>Standing Staff</strong> (<code>Events/casino_staff.yml</code>) with disabled nameplates, clean 2-line holograms (<code>&amp;6&amp;lCasino Staff</code> / <code>&amp;eClick to Interact!</code>), varied signed formal skins, default <strong>Chips</strong> tab opening, and zero-spam proximity dialogue aware of seated guests &amp; live <code>Vegas</code> games.</li>
+              <li><strong>Nightclub &amp; VIP Stage Pole Dancers (<code>CasinoDancerService</code> &amp; <code>CasinoDancerGUI</code>):</strong> Anchors interactive 20Hz Citizens performers (restricted strictly to the 7 non-duplicate female dancer skins: <code>Scarlet</code>, <code>Velvet</code>, <code>Ruby</code>, <code>Jade</code>, <code>Kat</code>, <code>Sienna</code> &amp; <code>Roxie</code>, zero Casino Butlers) onto MyFurniture <code>nightclub_pole</code> installations (<code>Y:139–143</code>, clustered via <code>/casinobutler scanpoles</code> or bound via <code>/casinobutler setpole</code> in <code>Events/casino_dancers.yml</code>) with hardened skin persistence (<code>PlayerProfile</code> lock + 8s integrity watchdog + join/world/teleport packet sync). Integrated directly with VIP Club Concierge <strong>NPC #934</strong> so stage dialogue, crowd spotlights, and patron UI headers address VIP guests by their configured <strong>Club Nickname</strong> and tint personal stage spotlight halos to their equipped <strong>Club Vibe</strong> aura. Supports a 5th backstage door type (<code>/casinobutler setspawn &lt;id&gt; dancers</code> + <code>/casinobutler setdoor &lt;id&gt;</code>) powering smart viewer-driven automation: poles with nearby/seated guests invite a fresh guest co-dancer out through the door for lockstep <code>DUET_POLE_SYNC</code> routines (with clean floor-level dismount before door-exit pathing so outgoing duet partners never stall mid-air), while unattended poles periodically cycle fresh performers via shift swaps. Performers react to dropped Casino Chips (instant <code>CHIP_DASH</code> &rarr; <code>CHIP_CROUCH_PICKUP</code> &rarr; celebration); Right-Clicking opens a 54-slot GemShop UI featuring <em>Tip Chips</em>, 6 balanced paid choreographies (<code>$500–$12,500</code> single or <strong>2x synchronized Dual-Dancer choreography</strong> when two girls share a pole) with concurrent move-request locks &amp; earned Encore Credits, filterable <em>Top Patrons</em> (All Performers + per-dancer earnings breakdown backed by <code>dce_casino_dancer_tips</code> &amp; <code>dce_casino_dancer_pole_tips</code>), and rich non-inflationary <em>Stage Perks</em> (<code>Luck I–IV</code>, 10%–20% Bar Discounts, diverse flower bouquets, creative bar drinks &amp; bites, Velvet Perfume splashes, Stage Confetti Sparklers, Crowd Champagne Toasts, and Autographed Vinyls).</li>
+              <li><strong>Nightclub LED Dance Floor, Stage Gear &amp; Modular Patron AI (<code>CasinoDanceFloorService</code> &amp; <code>CasinoClubAiService</code>):</strong> Populates a solid physical dark LED base and streams 10Hz packet-animated tiles across <code>(115, 130, 283)</code>&ndash;<code>(123, 130, 292)</code> in <code>lowercity</code> alongside a 3D Crystal <code>BlockDisplay</code> Disco Ball, 8 choreography modes, and the 5 autonomous <code>CASINO</code> stage fixtures persisted in <code>Events/casino_dancefloor.yml</code> (live-synced with <code>MyFurniture/furniture</code> <code>displayFeatures.scale</code>, <code>customY</code>, and <code>glow</code> on reload). Integrated with <code>CasinoClubAiService</code> (<code>Events/casino_club_ai.yml</code>) &amp; DCNPC&rsquo;s modular <code>npc/venue</code> layer (<code>VenueZoneType</code> + <code>NpcNavHelper</code> + <code>SkinProcessor.hardenSpawnedCitizensSkin</code>): spawns regular club clients with vibrant bold colored nametags on time-of-day schedules, features GTA 6 roleplay interactions (drink toasts, touch/bump warnings, and an automated Club Bouncer who sprints in and ejects troublemakers outside), fixes long-distance DCNPC walking &amp; skin persistence (e.g. Corvus Stage 1 &rarr; Stage 2), and lets storyline DCNPCs join venues via <code>/dcnpc venue</code>.</li>
+              <li><strong>Marbella Supperclub Catwalk Performers (<code>CasinoCatwalkService</code>):</strong> Dedicated 8-performer rotation (6 female: <code>Abbie</code>, <code>Kira</code>, <code>Bianca</code>, <code>Sasha</code>, <code>Minty</code>, <code>Camila</code> &amp; 2 six-pack male: <code>Landon</code>, <code>Dante</code>, pre-baked with signed MineSkin textures in <code>Events/casino_catwalk.yml</code>) keeping at least 3&ndash;4 performers active on stage at all times, entering &amp; exiting through <code>clubdancers</code> backstage doors via the west runway stairs <code>(90, 131, 316..318)</code>, strutting 1&ndash;2 runway loops across <code>(91..115, 131, 316..318)</code> with smooth 10Hz spiral pole dances climbing up &amp; down the 3 poles (<code>X=96, 103, 110; Y=132&ndash;137</code>), periodic 3&ndash;4 dancer back-to-back Champagne &amp; Firework Train celebrations, chill single-color trailing floor glow &amp; trouble escalation into the Club Bouncer.</li>
+              <li><strong>Holographic Laser Defense Grid &amp; EMP Enforcer Hunts (<code>LaserGateService</code> &amp; <code>LaserGateGUI</code>):</strong> Relocated from Skript into <code>modules/randomscripts</code> (<code>RandomScripts/lasers.yml</code>) alongside all Casino/Club services so <code>EventManager</code> remains strictly dedicated to real World Cycles &amp; Mini-Events. Renders chunk-resilient <code>BlockDisplay</code> security barriers synced on <code>ChunkLoadEvent</code> and a 1Hz watchdog (zero vanished beams across reloads), 8 visual styles (<code>MESH</code>, <code>MATRIX</code>, <code>SHEET</code>, <code>BARS</code>, <code>BEAMS</code>, <code>DOUBLE</code>, <code>HELIX</code>, <code>SCANNER</code>), 7 color presets, 4 animation modes (including 10Hz interpolated <code>SCANNER_SWEEP</code> &amp; <code>OVERCHARGE_WAVE</code>), per-gate &amp; bulk <strong>Glow Outline</strong> toggle (<code>/laser glow &lt;id|all&gt; [on|off]</code> + GUI toggle, defaulting OFF so entity outlines never X-ray behind walls/NPCs while beams stay full-bright), proximity hums &amp; sparks, zero-tunneling CCD collision across movement/vehicle/pearl teleports, native <code>emp_charge</code> (<em>EMP Charge</em>) right-click overload disabling gates for 30s, and MythicMobs <code>Enforcer</code>/<code>imperial_enforcer</code>/<code>ImperialSentinel</code> units actively pursuing breachers past the slums/lowercity gates.</li>
             </ul>
           </div>
         </div>
@@ -56,20 +63,61 @@
             <p><code>/dcnpc canon live</code> replicates Sector 1 NPCs across <code>spawn_main</code>, <code>spawn_bw</code> (grayscale skins), and <code>spawn_snow</code> (frost textures) while keeping Sectors 2–4 anchored in <code>lowercity</code>.</p>
           </div>
           <div class="box">
-            <h3>Fast Travel &amp; Compass</h3>
-            <p><code>/warp [name]</code> opens the 54-slot Fast Travel District Menu; <code>/waypoint [next|npcId|clear]</code> locks the 3D HUD compass arrow; <code>/lore</code> and <code>/timeline</code> track the 25-node storyline.</p>
+            <h3>Fast Travel, Compass &amp; Chat Action Pills</h3>
+            <p><code>/warp [name]</code> opens the 54-slot Fast Travel District Menu; <code>/waypoint [next|npcId|clear]</code> locks the 3D HUD compass arrow; <code>/lore</code> and <code>/timeline</code> open the GemShop-framed 3-tab archive (Personnel Dossiers with unmet masking, 25-Chapter Timeline, and Corvus Memory Shards). Storyline dialogue uses single-row 9px <code>5×5</code> pixel-art ItemsAdder chat buttons (<code>btn_track_objective</code> <em>TRACK</em>, <code>btn_fast_travel</code> <em>TRAVEL</em>, <code>btn_quest_log</code> <em>QUESTS</em>, <code>btn_claim_rewards</code> <em>CLAIM REWARDS</em>, and 17 NPC <code>btn_srv_*</code> pills; compact fallback copy renders if IA textures are unavailable).</p>
           </div>
           <div class="box">
-            <h3>RNG &amp; Pity Meters</h3>
-            <p><code>/rng [category]</code> and <code>/pity [category]</code> display selected drop luck progression and deterministic milestones, fed via <code>/rnghook</code> and internal drop services.</p>
+            <h3>RNG &amp; Pity Meters &amp; Unified Loot Economy (Phase 6)</h3>
+            <p><code>/rng [category]</code>, <code>/pity [category]</code>, and <code>UnifiedLootService</code> (<code>loot_pools.yml</code>) connect one balanced economy across <strong>Emperor</strong>, <strong>PhoenixCrates</strong> (<code>vote</code>, <code>afk</code>, <code>legendary</code>, <code>mythical</code>, <code>fukuoka</code>), <strong>DragonPass</strong> Free &amp; Premium (<code>1–100</code>), <strong>DCNPC</strong> milestones, and Gathering/Combat tables—converting duplicate shards or passes into Forge catalysts instead of market inflation.</p>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-top:14px;">
+          <div class="box">
+            <h3>Map-Anchored World Tasks &amp; Reactive NPCs</h3>
+            <ul>
+              <li><strong>Physical Stage Verbs (<code>StageActionType</code>):</strong> Chapters 2–25 require completing real Survival actions inside anchored districts (<code>INTERACT_BLOCK</code>, <code>DROP_ITEM</code>, <code>BREAK_BLOCK</code>, <code>CRAFT_ITEM</code>, <code>SLAY_MOB</code>, <code>SUBMERGE_CRYO</code>, <code>EQUIP_KEYSTONE</code>, <code>CHARGE_KEYSTONE</code>, <code>REACH_SPOT</code>) before <code>MissionRewardGUI</code> unlocks.</li>
+              <li><strong>Reactive Dialogue:</strong> NPCs inject concise 1-line quips reacting to Keystone overheat (<code>≥80🔥</code>), held Memory Shards or Singularities, active realm cycle (<code>spawn_bw</code> / <code>spawn_snow</code>), nightfall, or rain.</li>
+            </ul>
+          </div>
+          <div class="box">
+            <h3>Corvus Childhood Memory Shards &amp; B&amp;W Puzzle Rifts (8 Variants)</h3>
+            <ul>
+              <li><strong>Sound-First Sensory Flash:</strong> Collecting or right-clicking a shard triggers a 3-second layered sound cue (<code>CHILDHOOD_WARMTH</code>, <code>SIREN_FIRE</code>, <code>CELLAR_ESCAPE</code>), particle burst, and subtitle whisper line.</li>
+              <li><strong>Modular 8-Variant <code>spawn_bw</code> Memory Puzzle (<code>MemoryPuzzleDirector</code>):</strong> Triggered during Emperor Phase III mask shatter, 8 milestone storyline chapters (<code>corvus:2</code>, <code>echo:1</code>, <code>prisoner404:1</code>, <code>shade:1</code>, <code>corvus:3</code>, <code>thorne:1</code>, <code>vael:1</code>, <code>emperor:1</code>), or Shift-Click inside <code>/lore</code> Tab 3 (<code>MEMORIES</code>). Renders ItemsAdder hazy dream borders (<code>mem_haze_left</code>/<code>mem_haze_right</code>), custom <code>dc_sounds</code> cues, 3D ModelEngine dioramas, and 3 destructible Memory Chains.</li>
+              <li><strong>Clearance &amp; Passive Archive Scaling:</strong> Unlocking each piece grants <code>+35</code> Clearance XP on puzzle completion (<code>+30</code> from collectible items, plus <code>+150</code> capstone XP at <code>8/8</code>) and permanently adds <code>+0.5% Sovereign Pierce</code> + <code>-0.25% Heat Gain</code> per piece (up to <code>+4%</code> / <code>-2%</code> at <code>8/8</code>, shown in <code>/keystone</code> and <code>/profile</code>).</li>
+            </ul>
           </div>
         </div>
         <div class="box" data-audience="admin" style="margin-top:14px;">
-          <h3>Staff DCNPC Wands &amp; Anchors</h3>
+          <h3>Staff DCNPC Wands, World Actions &amp; Memory Commands</h3>
           <ul>
             <li><strong>Setup Wand</strong> (<code>/dcnpc wand</code>): Places the 43 storyline characters + scenes and binds district warps.</li>
-            <li><strong>Editor Wand</strong> (<code>/dcnpc editor</code>): Inspects stages, dialogue lines, yaw facing, and patrol waypoints; <code>/setwarp &lt;name&gt;</code> calibrates warp anchors.</li>
+            <li><strong>Editor Wand &amp; World Tasks</strong> (<code>/dcnpc editor</code>): Inspects stages (Slot 29 cycles <code>StageActionType</code> &amp; binds action coordinates), dialogue lines, yaw facing, and patrol waypoints; <code>/dcnpc setaction &lt;id&gt; &lt;stage&gt; &lt;type&gt; [targetCsv] [count] [radius]</code> binds tasks via CLI and <code>/setwarp &lt;name&gt;</code> calibrates warp anchors.</li>
+            <li><strong>Memory &amp; Puzzle Admin</strong> (<code>/dcnpc memory &lt;list|give|grant|play&gt;</code> &amp; <code>/dcnpc puzzle &lt;status|trigger|add|remove|reset&gt;</code>): Lists/spawns collectible PDC shards or directly previews, triggers, adds (<code>1-8|key|all</code>), removes, or resets any player's 8-piece Corvus Memory Archive.</li>
           </ul>
+        </div>
+      </section>
+
+      <section class="wiki-sec" id="sec-bastions">
+        <h2>Frontier Bastions, Power Grid &amp; Guild Siege (<code>guilds/bastions.yml</code>)</h2>
+        <div class="grid-2">
+          <div class="box">
+            <h3>Frontier Territory, 15-Level Guilds &amp; Core (Lv 1–5)</h3>
+            <ul>
+              <li><strong>Two-Zone Split (<code>highlands</code>):</strong> Non-Bastion claims within <code>1,500m</code> of spawn carry a <code>1h</code> Frontier Lease before expiring unless promoted (<code>25&times;25+</code>, <code>/siege claim</code>). Home claims beyond <code>1,500m</code> stay 100% raid-immune.</li>
+              <li><strong>15-Level Guild Syndicate Progression:</strong> Replaces retired Guild Buffs with <code>15</code> Guild Levels (<code>Initiate</code> to <code>Sovereign</code>) scaling Bank Caps from <code>$500K</code> to <code>$250M</code>, <code>8–60</code> members, and <code>1–10</code> vaults. Live Guild tiers and legacy Guild XP auto-sync cleanly on startup/reload, and level upgrades draw from Guild Bank + Personal Wallet automatically. Earn Guild XP via Mini Extractor harvests (<code>+25 XP</code>), Conquest wins (<code>+250 XP</code>), or Coin/Tesseract Cube tributes in <code>/guild manage</code>.</li>
+              <li><strong>Townhall Active Defenses &amp; Level Gates:</strong> Cores (<code>Lv 1–5</code>, <code>1,500–8,500 HP</code>) require Guild <code>Lv.1 / Lv.3 / Lv.5 / Lv.8 / Lv.12</code> and fight back with Shockwaves (Lv1+), Arc Lightning (Lv2+), Sentinels (Lv3+), Keystone Heat Aura (Lv4+), and Overdrive Beams (Lv5+).</li>
+              <li><strong>Exploit-Proof Spoils &amp; Armory Gates:</strong> Guild Banks cannot be robbed; raiders claim <code>50%</code> of unclaimed Mini Extractor buffers plus scaled War Spoils (<code>6h</code> conquer lock + <code>2h</code> Dominion buff). Armory hardware (<code>Power Cable</code> through <code>Aegis Shield</code>) unlocks progressively across Guild <code>Lv.1–9</code> and Core <code>Lv.1–3</code>.</li>
+            </ul>
+          </div>
+          <div class="box">
+            <h3>Power Cables, Turrets &amp; Raid Rules</h3>
+            <ul>
+              <li><strong>BFS Cable Network:</strong> Physical <code>elitecreatures:scifi_wire*</code> cables (plus the Core's built-in 1-block front cable stub) carry Core power up to <code>10</code> regular wires per segment before a <strong>Flex Repeater</strong> boosts the signal to <strong>Mini Extractors</strong> and <strong>Laser / Cryo / Mortar Turrets</strong>. Cutting wires severs downstream hardware mid-siege.</li>
+              <li><strong>Normal Pickaxes, TNT &amp; Orientation Restore:</strong> Regular pickaxes and vanilla TNT/Breach Charges damage Bastion walls during the <code>4h</code> recurring <code>1h</code> Raid Window. Cores require <code>Y=40..200</code> with <code>&le;15</code> overhead blocks, containers cap at <code>8–12</code> outside <code>5m</code> of Cores, and pre-raid snapshots save exact Core and node facing (yaw, head pose, item rotation) for seamless restoration on conquest (<code>45m</code> Rebuild Shield) or Raid Window close.</li>
+              <li><strong>UI &amp; Main Menu Integration:</strong> Revamped 54-slot GemShop <code>/guild</code> hub uses 100% uniform custom heads + short names, multi-page Roster management (<code>Roster Page X/Y</code>, Promote/Demote/Kick), and <code>&laquo; Main Menu</code> navigation linking <code>/menu</code>, <code>/claim</code>, <code>/profile</code>, <code>/keystone</code>, and <code>/guild</code>. Admin testing via <code>/siege testspawn [1-5]</code>, <code>/siege start</code>, <code>/siege selftest</code>, <code>/siege guildxp|guildlevel|guildreset</code>, <code>/siege clearrebuild</code>, and <code>/siege snapshot|restore</code>.</li>
+            </ul>
+          </div>
         </div>
       </section>
     </article>

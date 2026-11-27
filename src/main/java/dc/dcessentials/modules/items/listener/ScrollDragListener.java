@@ -89,10 +89,13 @@ public class ScrollDragListener implements Listener {
         if (mod != null && mod.getItemRegistry().isDCEItem(clicked)) {
             String dceId = mod.getItemRegistry().getItemId(clicked);
             dceItem = mod.getItemRegistry().getItem(dceId);
-            if (dceItem != null && !dceItem.getAllowedSockets().contains(scroll.getType())) {
+            int effCap = dc.dcessentials.modules.items.util.SocketCapacityHelper.getEffectiveCapacity(
+                    dceItem, clicked, scroll.getType());
+            if (dceItem != null && effCap <= 0) {
                 event.setCancelled(true);
                 player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_DIDGERIDOO, 1.0f, 0.8f);
-                DCMessage.sendError(player, "This item does not possess an &e" + scroll.getType().name().toLowerCase() + " socket&c!");
+                String sockLabel = scroll.getType() == ScrollType.MASTERY ? "skill boon" : scroll.getType().name().toLowerCase();
+                DCMessage.sendError(player, "This item does not possess a &f" + sockLabel + " socket&#FCA5A5! Unlock one in &f/forge&#FCA5A5.");
                 return;
             }
         }
@@ -100,11 +103,10 @@ public class ScrollDragListener implements Listener {
         // Apply Augment
         event.setCancelled(true);
 
-        // Multi-slot Keystone socket handling (Task P2-04)
+        // Multi-slot Keystone socket handling (Task P2-04 + Phase 4 Forge Socket Unlock)
         if (scroll.getType() == ScrollType.KEYSTONE) {
-            int capacity = dceItem != null
-                    ? dceItem.getSocketCapacity(ScrollType.KEYSTONE)
-                    : Math.max(1, KeystoneDetector.tierOf(clicked).getSockets());
+            int capacity = Math.max(1, dc.dcessentials.modules.items.util.SocketCapacityHelper.getEffectiveCapacity(
+                    dceItem, clicked, ScrollType.KEYSTONE));
 
             List<String> current = new ArrayList<>(KeystoneDetector.socketedScrolls(clicked));
             String newMechType = scroll.getMechanic("type", "");
@@ -151,37 +153,38 @@ public class ScrollDragListener implements Listener {
         ItemMeta clickedMeta = clicked.getItemMeta();
         if (clickedMeta == null) return;
 
-        PersistentDataContainer pdc = clickedMeta.getPersistentDataContainer();
-        NamespacedKey targetSocketKey = getSocketKey(scroll.getType());
+        int capacity = Math.max(1, dc.dcessentials.modules.items.util.SocketCapacityHelper.getEffectiveCapacity(
+                dceItem, clicked, scroll.getType()));
+        List<String> installed = new ArrayList<>(dc.dcessentials.modules.items.util.SocketCapacityHelper.getInstalledScrollIds(
+                clicked, scroll.getType()));
 
-        // Check if item already has this socket occupied
-        if (targetSocketKey != null && pdc.has(targetSocketKey, PersistentDataType.STRING)) {
-            String existing = pdc.get(targetSocketKey, PersistentDataType.STRING);
-            if (existing != null) {
-                if (existing.equalsIgnoreCase(scroll.getId())) {
-                    player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_DIDGERIDOO, 1.0f, 0.8f);
-                    DCMessage.sendWarning(player, "This item already has " + scroll.getName() + " &#FDE047infused!");
-                    return;
-                }
-                // Detach and refund the previous scroll so it is never permanently lost
-                ItemStack oldScroll = scrollRegistry.createScrollItem(existing, 1);
-                if (oldScroll != null) {
-                    player.getInventory().addItem(oldScroll).values().forEach(drop ->
-                            player.getWorld().dropItemNaturally(player.getLocation(), drop));
-                    DCMessage.sendInfo(player, "Previous infusion &#FCD34D" + existing + " &#BAE6FDwas detached and returned to your inventory.");
-                }
+        for (String existingId : installed) {
+            if (existingId.equalsIgnoreCase(scroll.getId())) {
+                player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_DIDGERIDOO, 1.0f, 0.8f);
+                DCMessage.sendWarning(player, "This item already has " + scroll.getName() + " &#FDE047infused!");
+                return;
             }
         }
 
-        // Inscribe PDC
-        if (targetSocketKey != null) {
-            pdc.set(targetSocketKey, PersistentDataType.STRING, scroll.getId());
+        if (installed.size() >= capacity) {
+            String replaced = installed.remove(installed.size() - 1);
+            ItemStack oldScroll = scrollRegistry.createScrollItem(replaced, 1);
+            if (oldScroll != null) {
+                player.getInventory().addItem(oldScroll).values().forEach(drop ->
+                        player.getWorld().dropItemNaturally(player.getLocation(), drop));
+                DCMessage.sendInfo(player, "Previous infusion &#FCD34D" + replaced + " &#BAE6FDwas detached and returned to your inventory.");
+            }
         }
 
-        // Update Lore
-        updateItemLoreWithSocket(clickedMeta, scroll);
+        installed.add(scroll.getId());
+        dc.dcessentials.modules.items.util.SocketCapacityHelper.writeInstalledScrollIds(
+                clicked, scroll.getType(), installed);
 
-        clicked.setItemMeta(clickedMeta);
+        ItemMeta updatedMeta = clicked.getItemMeta();
+        if (updatedMeta != null) {
+            updateItemLoreWithSocket(updatedMeta, scroll);
+            clicked.setItemMeta(updatedMeta);
+        }
 
         if (mod != null && mod.getItemRegistry().isDCEItem(clicked)) {
             String dceId = mod.getItemRegistry().getItemId(clicked);

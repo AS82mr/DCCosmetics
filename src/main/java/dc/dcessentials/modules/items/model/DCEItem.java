@@ -17,6 +17,8 @@ public class DCEItem {
     private final Map<ScrollType, Integer> socketCapacity = new EnumMap<>(ScrollType.class);
     private String equipmentSlot;
     private Integer customModelData;
+    private String itemModel;
+    private String itemsAdderId;
     private final List<String> customLore = new ArrayList<>();
     private int stars;
     private String executableItemId;
@@ -96,6 +98,12 @@ public class DCEItem {
 
     public Integer getCustomModelData() { return customModelData; }
     public void setCustomModelData(Integer customModelData) { this.customModelData = customModelData; }
+
+    public String getItemModel() { return itemModel; }
+    public void setItemModel(String itemModel) { this.itemModel = (itemModel != null && !itemModel.isBlank()) ? itemModel.trim() : null; }
+
+    public String getItemsAdderId() { return itemsAdderId; }
+    public void setItemsAdderId(String itemsAdderId) { this.itemsAdderId = (itemsAdderId != null && !itemsAdderId.isBlank()) ? itemsAdderId.trim() : null; }
 
     public List<String> getCustomLore() { return customLore; }
     public void setCustomLore(List<String> lore) {

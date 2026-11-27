@@ -14,10 +14,10 @@ import java.util.List;
 
 public class DCEssentialsTabCompleter implements TabCompleter {
 
-    private static final List<String> ROOT_SUBS = Arrays.asList("status", "gui", "reload", "items", "editor", "import", "tester", "curator", "give", "update", "unbind", "givexp", "selectdrop", "event", "events", "calendar", "emperor");
+    private static final List<String> ROOT_SUBS = Arrays.asList("status", "gui", "reload", "items", "forge", "editor", "import", "tester", "curator", "give", "update", "unbind", "givexp", "grantvault", "rngeditor", "pityeditor", "level", "selectdrop", "loot", "event", "events", "calendar", "emperor");
     private static final List<String> XP_AMOUNTS = Arrays.asList("10", "25", "50", "100", "250", "500", "1000");
     private static final List<String> CATEGORIES = Arrays.asList(
-            "general", "overworld", "nether", "end", "bosses", "lowercity", "survival_custom", "casino"
+            "general", "overworld", "nether", "end", "bosses", "lowercity", "survival_custom", "casino", "mining", "farming", "fishing"
     );
     private static final List<String> ADAPT_SKILLS = Arrays.asList(
             "all", "agility", "architect", "axes", "blocking", "brewing",
@@ -43,6 +43,34 @@ public class DCEssentialsTabCompleter implements TabCompleter {
             }
         }
 
+        if (args[0].equalsIgnoreCase("loot") && sender.hasPermission("dcessentials.admin")) {
+            if (args.length == 2) {
+                StringUtil.copyPartialMatches(args[1], Arrays.asList("pools", "roll", "reload"), completions);
+                return completions;
+            }
+            if (args.length == 3 && args[1].equalsIgnoreCase("roll")) {
+                var ls = dc.dccosmetics.DCCosmetics.getInstance().getUnifiedLootService();
+                if (ls != null) {
+                    StringUtil.copyPartialMatches(args[2], new ArrayList<>(ls.getPools().keySet()), completions);
+                }
+                return completions;
+            }
+            if (args.length == 4 && args[1].equalsIgnoreCase("roll")) {
+                List<String> names = new ArrayList<>();
+                for (Player p : Bukkit.getOnlinePlayers()) names.add(p.getName());
+                StringUtil.copyPartialMatches(args[3], names, completions);
+                return completions;
+            }
+        }
+
+        if (args[0].equalsIgnoreCase("forge")) {
+            var fm = dc.dccosmetics.DCCosmetics.getInstance().getForgeManager();
+            if (fm != null) {
+                return new dc.dcessentials.modules.forge.command.ForgeCommand(fm)
+                        .onTabComplete(sender, command, alias, java.util.Arrays.copyOfRange(args, 1, args.length));
+            }
+        }
+
         if (args[0].equalsIgnoreCase("emperor") || args[0].equalsIgnoreCase("emp") || args[0].equalsIgnoreCase("boss")) {
             var ec = dc.dccosmetics.DCCosmetics.getInstance().getEmperorCommand();
             if (ec != null) {
@@ -50,12 +78,18 @@ public class DCEssentialsTabCompleter implements TabCompleter {
             }
         }
 
-        if (args.length == 2 && (args[0].equalsIgnoreCase("give") || args[0].equalsIgnoreCase("givexp") || args[0].equalsIgnoreCase("addxp") || args[0].equalsIgnoreCase("xp") || args[0].equalsIgnoreCase("selectdrop"))) {
+        if (args.length == 2 && (args[0].equalsIgnoreCase("give") || args[0].equalsIgnoreCase("givexp") || args[0].equalsIgnoreCase("addxp") || args[0].equalsIgnoreCase("xp") || args[0].equalsIgnoreCase("selectdrop") || args[0].equalsIgnoreCase("grantvault") || args[0].equalsIgnoreCase("pvgrant"))) {
             List<String> playerNames = new ArrayList<>();
             for (Player p : Bukkit.getOnlinePlayers()) {
                 playerNames.add(p.getName());
             }
             StringUtil.copyPartialMatches(args[1], playerNames, completions);
+            Collections.sort(completions);
+            return completions;
+        }
+
+        if (args.length == 3 && (args[0].equalsIgnoreCase("grantvault") || args[0].equalsIgnoreCase("pvgrant"))) {
+            StringUtil.copyPartialMatches(args[2], Arrays.asList("milestone", "voucher"), completions);
             Collections.sort(completions);
             return completions;
         }
@@ -183,6 +217,31 @@ public class DCEssentialsTabCompleter implements TabCompleter {
             StringUtil.copyPartialMatches(args[3], ADAPT_SKILLS, completions);
             Collections.sort(completions);
             return completions;
+        }
+
+        if (args.length == 2 && args[0].equalsIgnoreCase("rngeditor")) {
+            StringUtil.copyPartialMatches(args[1], CATEGORIES, completions);
+            Collections.sort(completions);
+            return completions;
+        }
+
+        if (args[0].equalsIgnoreCase("level")) {
+            if (args.length == 2) {
+                StringUtil.copyPartialMatches(args[1], Arrays.asList("sync", "addxp", "setlevel"), completions);
+                Collections.sort(completions);
+                return completions;
+            }
+            if (args.length == 3) {
+                List<String> players = new ArrayList<>();
+                for (Player p : Bukkit.getOnlinePlayers()) players.add(p.getName());
+                StringUtil.copyPartialMatches(args[2], players, completions);
+                Collections.sort(completions);
+                return completions;
+            }
+            if (args.length == 4 && (args[1].equalsIgnoreCase("addxp") || args[1].equalsIgnoreCase("setlevel"))) {
+                StringUtil.copyPartialMatches(args[3], Arrays.asList("10", "25", "50", "100", "250", "500"), completions);
+                return completions;
+            }
         }
 
         return Collections.emptyList();

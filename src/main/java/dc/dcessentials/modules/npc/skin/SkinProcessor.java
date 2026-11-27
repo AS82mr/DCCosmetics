@@ -159,10 +159,15 @@ public class SkinProcessor {
         }
     }
 
-    private String[] uploadFileToMineskin(File file) {
+    public static String[] uploadFileToMineskin(File file) {
+        return uploadFileToMineskin(file, false);
+    }
+
+    public static String[] uploadFileToMineskin(File file, boolean slim) {
         try {
             String boundary = "===DragoncoteSkinBoundary" + System.currentTimeMillis() + "===";
-            URL url = URI.create("https://api.mineskin.org/generate/upload").toURL();
+            String uriStr = "https://api.mineskin.org/generate/upload" + (slim ? "?variant=slim" : "");
+            URL url = URI.create(uriStr).toURL();
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
@@ -207,7 +212,7 @@ public class SkinProcessor {
         return null;
     }
 
-    private String extractJsonString(String json, int startIdx) {
+    private static String extractJsonString(String json, int startIdx) {
         int firstQuote = json.indexOf('"', startIdx);
         if (firstQuote == -1) return null;
         int secondQuote = json.indexOf('"', firstQuote + 1);
@@ -405,15 +410,16 @@ public class SkinProcessor {
                 npc.data().remove("cached-skin-uuid-name");
                 npc.data().remove("cached-skin-uuid");
 
+                try {
+                    SkinTrait.class.getMethod("setFetchDefaultSkin", boolean.class).invoke(trait, false);
+                } catch (Throwable ignored) {}
                 trait.setSkinPersistent(scopedKey, signature, value);
                 trait.setShouldUpdateSkins(false);
                 npc.data().setPersistent("player-skin-textures", value);
                 npc.data().setPersistent("player-skin-signature", signature);
                 npc.data().setPersistent("cached-skin-uuid-name", scopedKey);
 
-                if (npc.isSpawned()) {
-                    try { npc.scheduleUpdate(NPC.NPCUpdate.PACKET); } catch (Throwable ignored) {}
-                }
+                hardenSpawnedCitizensSkin(npc, scopedKey, value, signature, null);
                 return;
             }
         }
@@ -433,6 +439,9 @@ public class SkinProcessor {
         if (walkerNpc == null) return;
         SkinTrait dstSkin = walkerNpc.getOrAddTrait(SkinTrait.class);
         dstSkin.setShouldUpdateSkins(false);
+        try {
+            SkinTrait.class.getMethod("setFetchDefaultSkin", boolean.class).invoke(dstSkin, false);
+        } catch (Throwable ignored) {}
 
         if (sourceNpc != null && sourceNpc.hasTrait(SkinTrait.class)) {
             SkinTrait srcSkin = sourceNpc.getTrait(SkinTrait.class);
@@ -443,14 +452,96 @@ public class SkinProcessor {
                 String skinName = srcSkin.getSkinName() != null ? srcSkin.getSkinName() : (charId + "__" + suffix);
                 walkerNpc.data().remove("player-skin-name");
                 walkerNpc.data().remove("player-skin-uuid");
+                walkerNpc.data().remove("cached-skin-uuid");
                 dstSkin.setSkinPersistent(skinName, srcSkin.getSignature(), srcSkin.getTexture());
                 dstSkin.setShouldUpdateSkins(false);
                 walkerNpc.data().setPersistent("player-skin-textures", srcSkin.getTexture());
                 walkerNpc.data().setPersistent("player-skin-signature", srcSkin.getSignature());
                 walkerNpc.data().setPersistent("cached-skin-uuid-name", skinName);
+                hardenSpawnedCitizensSkin(walkerNpc, skinName, srcSkin.getTexture(), srcSkin.getSignature(), null);
                 return;
             }
         }
         applyWorldSkin(walkerNpc, worldName, charId);
+    }
+
+    /**
+     * Post-spawn hardening: locks Paper's PlayerProfile textures onto the spawned Player entity
+     * and forces immediate Citizens skin packet updates so walking/teleported NPCs never blink as Steve.
+     */
+    public static void hardenSpawnedCitizensSkin(NPC npc, String skinKey, String value, String signature,
+                                                 java.util.Collection<org.bukkit.entity.Player> viewers) {
+        if (npc == null) return;
+        try {
+            SkinTrait st = npc.getOrAddTrait(SkinTrait.class);
+            st.setShouldUpdateSkins(false);
+            try {
+                SkinTrait.class.getMethod("setFetchDefaultSkin", boolean.class).invoke(st, false);
+            } catch (Throwable ignored) {}
+            if (value != null && signature != null && !value.isEmpty() && !signature.isEmpty()) {
+                npc.data().remove("player-skin-name");
+                npc.data().remove("player-skin-uuid");
+                npc.data().remove("cached-skin-uuid");
+                String key = (skinKey != null && !skinKey.isEmpty()) ? skinKey : ("dce_" + npc.getId());
+                if (!value.equals(st.getTexture()) || !signature.equals(st.getSignature())) {
+                    st.setSkinPersistent(key, signature, value);
+                    st.setShouldUpdateSkins(false);
+                }
+                npc.data().setPersistent("player-skin-textures", value);
+                npc.data().setPersistent("player-skin-signature", signature);
+                npc.data().setPersistent("cached-skin-uuid-name", key);
+            }
+        } catch (Throwable ignored) {}
+
+        if (npc.isSpawned() && npc.getEntity() instanceof org.bukkit.entity.Player np
+                && value != null && signature != null && !value.isEmpty() && !signature.isEmpty()) {
+            try {
+                com.destroystokyo.paper.profile.PlayerProfile profile = np.getPlayerProfile();
+                profile.setProperty(new com.destroystokyo.paper.profile.ProfileProperty("textures", value, signature));
+                np.setPlayerProfile(profile);
+            } catch (Throwable ignored) {}
+        }
+
+        if (npc.isSpawned()) {
+            try { npc.scheduleUpdate(NPC.NPCUpdate.PACKET); } catch (Throwable ignored) {}
+            if (viewers != null && !viewers.isEmpty()) {
+                try {
+                    SkinTrait st = npc.getTraitNullable(SkinTrait.class);
+                    if (st != null) {
+                        var m = st.getClass().getMethod("getSkinPacketTracker");
+                        Object tracker = m.invoke(st);
+                        if (tracker != null) {
+                            var updateViewer = tracker.getClass().getMethod("updateViewer", org.bukkit.entity.Player.class);
+                            for (org.bukkit.entity.Player v : viewers) {
+                                if (v != null && v.isOnline()) updateViewer.invoke(tracker, v);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    /**
+     * Verifies and re-locks an already spawned Citizens NPC's PlayerProfile if textures dropped mid-walk.
+     */
+    public void verifyAndRefreshSpawnedSkin(NPC npc, String worldName, String charId,
+                                            java.util.Collection<org.bukkit.entity.Player> viewers) {
+        if (npc == null || !npc.isSpawned()) return;
+        if (npc.getEntity() instanceof org.bukkit.entity.Player np) {
+            boolean hasTex = false;
+            try { hasTex = np.getPlayerProfile().hasTextures(); } catch (Throwable ignored) {}
+            if (hasTex && viewers == null) return;
+        }
+        String tex = java.util.Objects.toString(npc.data().get("player-skin-textures"), null);
+        String sig = java.util.Objects.toString(npc.data().get("player-skin-signature"), null);
+        String key = java.util.Objects.toString(npc.data().get("cached-skin-uuid-name"), null);
+        if ((tex == null || sig == null) && charId != null) {
+            applyWorldSkin(npc, worldName, charId);
+            tex = java.util.Objects.toString(npc.data().get("player-skin-textures"), null);
+            sig = java.util.Objects.toString(npc.data().get("player-skin-signature"), null);
+            key = java.util.Objects.toString(npc.data().get("cached-skin-uuid-name"), null);
+        }
+        hardenSpawnedCitizensSkin(npc, key, tex, sig, viewers);
     }
 }

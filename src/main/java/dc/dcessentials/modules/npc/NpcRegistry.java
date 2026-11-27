@@ -2,6 +2,7 @@ package dc.dcessentials.modules.npc;
 
 import dc.dcessentials.modules.npc.model.NpcCharacter;
 import dc.dcessentials.modules.npc.model.NpcStage;
+import dc.dcessentials.modules.npc.model.StageActionType;
 import dc.dcessentials.modules.npc.util.DragoncoteColor;
 import net.md_5.bungee.api.chat.BaseComponent;
 import net.md_5.bungee.api.chat.ClickEvent;
@@ -42,7 +43,7 @@ public class NpcRegistry {
         // 2. The Tech Forge (Kristoph + Apprentices)
         registerChar("kristoph", "Kristoph", "&#0098FFKristoph", "#0098FF", "Notch", 1, "Resistance", "Matrix Engineer",
                 "Equip your Keystone and watch your heat.", Material.AMETHYST_SHARD, "Sanctuary Forge House - Master Matrix Workstation", "forge");
-        registerService("kristoph", "warp forge", "Forge");
+        registerService("kristoph", "forge", "Forge");
         registerCompanionSceneMobs("kristoph", "scene_blacksmith_1", "scene_blacksmith_2", "scene_blacksmith_3", "scene_blacksmith_4");
         regAmbient("kristoph",
                 "Hold still while I align your phase harmonics. Teleporting without insulation will incinerate your soul.",
@@ -279,106 +280,130 @@ public class NpcRegistry {
         timelineOrder.add("emperor:1");
         timelineOrder.add("emperor:5");
 
-        // Key Stages
-        regStage("corvus", 1, "The Rift Oath", "None", "Calibrate Keystone matrix with Kristoph at Tech Lab.",
-                "Eyes up, Agent. You survived the spatial jump. Down in the LowerCity, the Emperor cages reality with 'laws'—I break limits. Take your directive and let's calibrate your matrix with Kristoph.",
-                "Good work. Our foundation is laid. Kristoph has your Keystone ready.", "kristoph", 1000, "Corvus Directive", "Operational parchment granting 3-day timeline shielding.", Material.PAPER, "ei give %%player%% corvus_directive 1", false);
+        // Key Stages (short district-anchored speech + map-anchored world verbs)
+        regStage("corvus", 1, "The Rift Oath", "None", "Follow the HUD Waypoint to Kristoph at The Tech Forge.",
+                "Eyes up, Agent—you made it out of the rift alive. Take this directive and report across Spawn Plaza to Kristoph at The Tech Forge.",
+                "Good. Kristoph has your Forge station waiting.", "kristoph", 1000, "Corvus Directive", "Operational parchment granting 3-day timeline shielding.", Material.PAPER, "ei give %%player%% corvus_directive 1", false);
 
-        regStage("kristoph", 1, "Keystone Attunement", "corvus:1", "Equip your Keystone and attune spatial matrix.",
-                "Welcome to the Tech Lab. Spacetime friction boils the blood of unprepared travelers. Take these Tesseract cubes to charge your matrix.",
-                "Matrix synchronized at nominal frequencies. Report to Lyra at the Archives to study cooling.", "lyra", 1200, "Tesseract Charge", "Direct injection of +25 Tesseract Energy into your Keystone.", Material.AMETHYST_SHARD, "none", false);
+        regStage("kristoph", 1, "Keystone Attunement", "corvus:1", "Tap a Forge anvil or blast furnace in The Tech Forge.",
+                "Welcome to The Tech Forge! Tap the anvil or furnace right beside me so I can calibrate your Keystone harness.",
+                "Socket calibrated cleanly. Head east to Lyra inside Spacetime Archives next.", "lyra", 1200, "Tesseract Charge", "2x Tesseract Energy Cubes (+Forge catalyst starter).", Material.AMETHYST_SHARD, "dce give %%player%% tesseract_cube 2", false)
+                .withAction(StageActionType.INTERACT_BLOCK, "ANVIL,CHIPPED_ANVIL,DAMAGED_ANVIL,SMITHING_TABLE,BLAST_FURNACE,FURNACE,CRAFTING_TABLE", 1, 28.0);
 
-        regStage("lyra", 1, "Spacetime Thermodynamics", "kristoph:1", "Learn heat purging protocols in water and powder snow.",
-                "Greetings, traveler. In our archives, thousands of operatives dissolved because they ignored timeline heat. Remember: submersion in water or powder snow resets your thermal build-up.",
-                "Your understanding of timeline cooling is solid. Return to Corvus for armor plating.", "corvus", 1000, "Timeline Compass", "Ancient brass chronometer calibrated to Sanctuary timelines.", Material.CLOCK, "none", false);
+        regStage("lyra", 1, "Spacetime Thermodynamics", "kristoph:1", "Step into Water or Powder Snow to trigger Cryo cooling.",
+                "One rule keeps operatives alive: Heat burns fast. Step into water or powder snow right now to see Cryo cooling reset your matrix.",
+                "Feels icy, doesn't it? Return to Corvus for Vanguard plating.", "corvus", 1000, "Timeline Compass", "Brass chronometer calibrated to Sanctuary landmarks.", Material.CLOCK, "none", false)
+                .withAction(StageActionType.SUBMERGE_CRYO, "WATER,POWDER_SNOW", 1, 0.0);
 
-        regStage("corvus", 2, "Vanguard Plating", "lyra:1", "Reinforce armor with Vanguard titanium alloy.",
-                "Kristoph calibrated your matrix? Excellent. You cannot face Imperial sentries in civilian clothes. Take this reinforced alloy and fit your armor.",
-                "Armor fitted and secured. Now go investigate the glitched transmission in the side corridor.", "echo", 1500, "Reinforced Alloy", "Ten high-tensile alloy plates to reinforce combat armor.", Material.IRON_INGOT, "none", false);
+        regStage("corvus", 2, "Vanguard Plating", "lyra:1", "Drop 1 Iron Ingot, Raw Iron, or Coal at Corvus's Plaza post.",
+                "Can't send you to LowerCity in rags. Toss 1 Iron Ingot, Raw Iron, or Coal at my feet so we can plate your rig.",
+                "Plates locked. Now climb up to Echo's glitched rooftop ledge (y=80) above the east alley.", "echo", 1500, "Reinforced Alloy", "High-tensile Vanguard armor plating.", Material.IRON_INGOT, "none", false)
+                .withAction(StageActionType.DROP_ITEM, "IRON_INGOT,RAW_IRON,COAL,IRON_NUGGET", 1, 18.0);
 
-        regStage("echo", 1, "Glitched Transmission", "corvus:2", "Decode glitched transmission in the shaded alleyway.",
-                "01000101... You hear the hum? The Emperor's mask cracked during the last void rift... Underneath, his face is Corvus! An older, scarred Corvus! Go back to Kristoph!",
-                "Static fades... but the truth remains carved in the copper cables.", "kristoph", 2000, "Echo Shards", "Pair of resonant echo shards vibrating at Spire frequencies.", Material.ECHO_SHARD, "none", false);
+        regStage("echo", 1, "Glitched Transmission", "corvus:2", "Stand on Echo's glitched y=80 alley ledge to catch the signal.",
+                "0100... Stay still right on this ledge! The Emperor's mask cracked during the rift — underneath, he has Corvus's face!",
+                "Signal locked in the copper wires. Get down to Kristoph at The Tech Forge!", "kristoph", 2000, "Corvus Memory Shard", "First Childhood Echo recovered from the Spire rift.", Material.WOODEN_SWORD, "dcnpc memory give %%player%% mem_wooden_sword", false)
+                .withAction(StageActionType.REACH_SPOT, "ROOF_LEDGE", 1, 6.0);
 
-        regStage("kristoph", 2, "Cryo-Immersion Science", "echo:1", "Receive Liquid Cryo-Cell for rapid thermal cooling.",
-                "Echo reported timeline turbulence near the archives? You need thermodynamic insulation. Take this cooling cell—deploy it in water to dump heat instantly.",
-                "Thermal dampeners online. Prisoner 404 in the LowerCity holding cells needs contact.", "prisoner404", 1800, "Cooling Cell", "Submersible cryogenic cell that purges 50 Heat Points.", Material.WATER_BUCKET, "none", false);
+        regStage("kristoph", 2, "Cryo-Immersion Science", "echo:1", "Craft 1 Bucket, Torch, or Lantern for LowerCity.",
+                "Echo picked up Spire interference? Craft a Bucket, Torch, or Lantern before taking the lift down into LowerCity.",
+                "Smart gear checks out. Slip down to Prisoner 404 by the LowerCity sewer grates.", "prisoner404", 1800, "Chrono Embers (x2)", "Compressed Forge catalysts + cooling focus.", Material.BLAZE_POWDER, "dce give %%player%% chrono_ember 2", false)
+                .withAction(StageActionType.CRAFT_ITEM, "BUCKET,TORCH,SOUL_TORCH,LANTERN,SOUL_LANTERN", 1, 0.0);
 
-        regStage("prisoner404", 1, "Subterranean Breach", "kristoph:2", "Locate secret sewer grate into LowerCity Section B.",
-                "Pssst! Down here behind the laser grate! The guards never check the sewage intake. Defector Nadia has high-command clearance codes.",
-                "Keep low and move fast before the sentinels reset the patrol route.", "nadia", 2500, "Infiltration Key", "Corroded bronze key opening LowerCity maintenance vents.", Material.TRIPWIRE_HOOK, "none", false);
+        regStage("prisoner404", 1, "Subterranean Breach", "kristoph:2", "Inspect an iron grate, trapdoor, or lever near the Sewer Alley.",
+                "Keep your head down by the drainage grate! Check the iron bars or trapdoor beside this pipe to confirm it's clear.",
+                "Hinges are loose. Cut across the Slums outpost to Defector Nadia.", "nadia", 2500, "Infiltration Key", "Corroded bronze key opening LowerCity vents.", Material.TRIPWIRE_HOOK, "none", false)
+                .withAction(StageActionType.INTERACT_BLOCK, "IRON_BARS,IRON_TRAPDOOR,OAK_TRAPDOOR,SPRUCE_TRAPDOOR,DARK_OAK_TRAPDOOR,LEVER,CAULDRON,IRON_DOOR", 1, 30.0);
 
-        regStage("nadia", 1, "Undercover Telemetry", "prisoner404:1", "Deliver high-command Imperial telemetry to Valerio.",
-                "Act natural! Sentinel Unit Theta is scanning the corridor. The Emperor is intentionally letting the vanguard advance—he is testing Corvus! Take this telemetry to Valerio at the Casino.",
-                "Telemetry safely dispatched. The Drift Boss will know what to do.", "valerio", 3000, "Telemetry Chip", "Encrypted Imperial high-command data chip.", Material.ENDER_EYE, "none", false);
+        regStage("nadia", 1, "Undercover Telemetry", "prisoner404:1", "Defeat 2 hostiles prowling the area.",
+                "Unit Theta is sweeping this block. Clear 2 nearby hostiles so I can slip this telemetry chip over to Valerio.",
+                "Sector's quiet. Hit Black Drift Casino and hand the signal to Valerio.", "valerio", 3000, "Telemetry Chip", "Encrypted Imperial high-command data chip.", Material.ENDER_EYE, "none", false)
+                .withAction(StageActionType.SLAY_MOB, "ANY", 2, 0.0);
 
-        regStage("valerio", 1, "The Drift Stake", "nadia:1", "Acquire black market energy cells from Shade.",
-                "Welcome to the Black Drift, darling! The Empire runs on laws, but reality runs on coin. If you want unmetered power, go speak to Shade in the VIP lounge.",
-                "The dice are cast. Shade has the raw goods waiting.", "shade", 3500, "Drift Credit Chip", "High-roller chip redeemable at the Black Drift tables.", Material.GOLD_BLOCK, "none", false);
+        regStage("valerio", 1, "The Drift Stake", "nadia:1", "Inspect any Casino table, chest, or note block at Black Drift.",
+                "Welcome to Black Drift, darling. Tap a house table or counter on the Casino floor so the floor cameras register you as a guest.",
+                "Alibi clean. Shade is waiting behind the Black Market tables.", "shade", 3500, "Drift Credit Chip", "High-roller chip stamped for Black Drift.", Material.GOLD_BLOCK, "none", false)
+                .withAction(StageActionType.INTERACT_BLOCK, "GOLD_BLOCK,EMERALD_BLOCK,CHEST,TRAPPED_CHEST,BARREL,JUKEBOX,NOTE_BLOCK,BELL,CRAFTING_TABLE", 1, 28.0);
 
-        regStage("shade", 1, "Unmetered Fuel", "valerio:1", "Smuggle raw Tesseract cubes to Kristoph for drone assembly.",
-                "Keep your voice down. The Spire monitors every joule of energy. These unmetered cubes bypassed their meters clean. Take them to Kristoph for your drone.",
-                "Unmetered fuel delivered. Kristoph is waiting at the Tech Lab.", "kristoph", 4000, "Energy Blueprint", "Schematic for synthesizing unregistered Tesseract fuel.", Material.NETHER_STAR, "none", false);
+        regStage("shade", 1, "Unmetered Fuel", "valerio:1", "Drop 1 Amethyst Shard, Quartz, or Emerald at Shade's alcove.",
+                "Drop 1 Amethyst Shard, Emerald, or Quartz right by my shadow crate—just proving your coin is real before I hand over unmetered cubes.",
+                "Clean trade. Haul these raw fuel cells straight back to Kristoph at The Tech Forge.", "kristoph", 4000, "Unmetered Tesseract (x3)", "3x Tesseract Energy Cubes from the Black Drift.", Material.NETHER_STAR, "dce give %%player%% tesseract_cube 3", false)
+                .withAction(StageActionType.DROP_ITEM, "AMETHYST_SHARD,EMERALD,QUARTZ,GOLD_NUGGET,GLOWSTONE_DUST,GOLD_INGOT", 1, 20.0);
 
-        regStage("kristoph", 3, "Drone Synthesis", "shade:1", "Synthesize Vanguard Recon Drone chassis at the Forge.",
-                "The unmetered cubes are stabilized. I can construct your recon drone. Hand over the components to Vector.",
-                "Recon drone operational. Vector in the Casino lounge has the encrypted transponder.", "vector", 4200, "Quantum Drone Chassis", "Lightweight recon drone housing.", Material.ARMOR_STAND, "none", false);
+        regStage("kristoph", 3, "Drone Synthesis", "shade:1", "Tap a Forge crafting table, smithing table, or anvil in Tech Forge.",
+                "Unmetered cubes look volatile! Tap the Forge bench right beside me to lock the recon drone chassis together.",
+                "Drone humming smooth. Take it down to Vector at the Black Market Chop Shop.", "vector", 4200, "Infusion Catalyst", "Crystal prism for etching extra /forge sockets.", Material.AMETHYST_SHARD, "dce give %%player%% infusion_catalyst 1", false)
+                .withAction(StageActionType.INTERACT_BLOCK, "CRAFTING_TABLE,SMITHING_TABLE,ANVIL,CHIPPED_ANVIL,DAMAGED_ANVIL,BLAST_FURNACE", 1, 28.0);
 
-        regStage("vector", 1, "Encrypted Transponder", "kristoph:3", "Acquire spoofed transponder chip from Vector.",
-                "Drone looks slick. But without Imperial transponder signatures, the Citadel cannons will vaporize it in 2 seconds. Take this chip to Nyx at the dead-drop.",
-                "Transponder encrypted and spoofed. Head down into the Black Market to rendezvous with Nyx.", "nyx", 3800, "Spoofed Transponder", "Encrypted transponder bypass chip.", Material.DAYLIGHT_DETECTOR, "none", false);
+        regStage("vector", 1, "Encrypted Transponder", "kristoph:3", "Flip a switch or redstone terminal near the Chop Shop.",
+                "Drone looks slick, kid, but Citadel turrets will melt it in two seconds. Flip any switch or lamp at my bench to clone a transponder.",
+                "Frequency spoofed. Slip down the alley to Nyx's dead-drop.", "nyx", 3800, "Spoofed Transponder", "Encrypted transponder bypass chip.", Material.DAYLIGHT_DETECTOR, "none", false)
+                .withAction(StageActionType.INTERACT_BLOCK, "LEVER,STONE_BUTTON,OAK_BUTTON,REDSTONE_LAMP,REDSTONE_TORCH,DAYLIGHT_DETECTOR,REPEATER,COMPARATOR", 1, 28.0);
 
-        regStage("nyx", 1, "Dead-Drop Acquisition", "vector:1", "Retrieve Spire security blueprints from the Black Market dead-drop.",
-                "Right on time. Sentinels swept the alley two minutes ago. The Spire blueprints are inside this encrypted cadence disc. Krux is waiting to fence the decoy.",
-                "Decoy handed off. Krux has the route cleared to Corvus.", "krux", 4000, "Imperial Cadence Disc", "Encrypted disc containing Spire surveillance routes.", Material.MUSIC_DISC_13, "none", false);
+        regStage("nyx", 1, "Dead-Drop Acquisition", "vector:1", "Break 3 blocks/ores to bury the dead-drop trail.",
+                "Sentinels swept this corner two minutes ago. Crack 3 stone, crates, or ore nodes anywhere nearby to cover our trail before seeing Krux.",
+                "Tracks buried. Meet Krux across the Market fence.", "krux", 4000, "Imperial Cadence Disc", "Encrypted disc with Spire patrol schedules.", Material.MUSIC_DISC_13, "none", false)
+                .withAction(StageActionType.BREAK_BLOCK, "ANY", 3, 0.0);
 
-        regStage("krux", 1, "Contraband Liquidation", "nyx:1", "Foil Inquisitor patrols with contraband decoy.",
-                "The Inquisitors bought the bait! The dead zone is clear. Get those blueprints back to Corvus immediately.",
-                "Corvus is reviewing the schematics at Command.", "corvus", 4500, "Black Market Clearance", "Underworld pass granting immune status in the slums.", Material.CRYING_OBSIDIAN, "none", false);
+        regStage("krux", 1, "Contraband Liquidation", "nyx:1", "Eliminate 3 hostiles to pull Inquisitor patrols off-route.",
+                "Patrols are boxing the dead zone. Drop 3 hostiles to pull their scanners north, then get these discs back to Corvus!",
+                "North road's wide open. Run those Spire blueprints straight to Corvus.", "corvus", 4500, "Black Market Clearance", "Underworld pass through LowerCity alleys.", Material.CRYING_OBSIDIAN, "none", false)
+                .withAction(StageActionType.SLAY_MOB, "ANY", 3, 0.0);
 
-        regStage("corvus", 3, "Imperial Blueprint Decryption", "krux:1", "Deliver Spire schematics to Corvus.",
-                "You brought the schematics! Look at this thermal exhaust... The Citadel reactor bleeds heat straight through the LowerCity. Kristoph needs to forge thermal containment.",
-                "Thermal containment specs approved. Kristoph is ready at the Forge.", "kristoph", 4500, "Decrypted Datapad", "Detailed blueprints of the Spire's inner sanctum.", Material.RECOVERY_COMPASS, "none", false);
+        regStage("corvus", 3, "Imperial Blueprint Decryption", "krux:1", "Inspect the Command lectern, beacon, or map table in Spawn Plaza.",
+                "You brought Spire schematics! Check the Command lectern or beacon desk by the plaza so Kristoph gets reactor containment numbers.",
+                "Containment specs approved. Kristoph's waiting in Tech Forge.", "kristoph", 4500, "Cracked Pocket Brass", "Childhood compass shard recovered from Sector Null.", Material.RECOVERY_COMPASS, "dcnpc memory give %%player%% mem_broken_compass", false)
+                .withAction(StageActionType.INTERACT_BLOCK, "BEACON,LECTERN,CARTOGRAPHY_TABLE,ENCHANTING_TABLE,LODESTONE,CRAFTING_TABLE", 1, 30.0);
 
-        regStage("kristoph", 4, "Thermal Containment", "corvus:3", "Forge Phase-Cell for extreme temperature resistance.",
-                "The Spire reactor runs at 5000 degrees chrono-friction. Take this insulated phase cell. You must pass Inquisitor Malakor at the High Gate.",
-                "Phase cell equipped. Malakor controls the gate.", "malakor", 5000, "Insulated Phase Cell", "Heavy cryogenic shielding against Spire reactor radiation.", Material.LAPIS_BLOCK, "none", false);
+        regStage("kristoph", 4, "Thermal Containment", "corvus:3", "Test cooling once more in Water or Powder Snow.",
+                "The Citadel reactor cooks at 5000 degrees chrono-friction. Run one final water or snow cryo-quench before knocking on Malakor's gate!",
+                "Shields chilled. Head up to Inquisitor Malakor at Citadel High Gate.", "malakor", 5000, "Insulated Phase Cell", "Cryo shielding built for Spire heat.", Material.LAPIS_BLOCK, "none", false)
+                .withAction(StageActionType.SUBMERGE_CRYO, "WATER,POWDER_SNOW", 1, 0.0);
 
-        regStage("malakor", 1, "Bastion Gate Clearance", "kristoph:4", "Challenge Inquisitor Malakor's security protocol at the Citadel Gate.",
-                "Halt, traveler! The Emperor's domain is closed to timeline wanderers. Your matrix... it resists the void scanner? Pass, before I reconsider.",
-                "High Gate cleared. Captain Kael patrols the Interrogation Wing.", "kael", 5500, "High-Gate Authorization", "Imperial military clearance badge.", Material.REDSTONE_BLOCK, "none", false);
+        regStage("malakor", 1, "Bastion Gate Clearance", "kristoph:4", "Slay 5 hostiles to prove Spire Gate clearance.",
+                "State your clearance, trespasser—no stray wanders into the Sovereign's Citadel! Drop 5 hostiles and survive my scan.",
+                "Your matrix actually holds... Move along before I revoke passage. Watch Captain Kael inside.", "kael", 5500, "Void-Tempered Alloy", "High-Gate Sovereign forge ingot + clearance seal.", Material.NETHERITE_INGOT, "dce give %%player%% void_tempered_alloy 1", false)
+                .withAction(StageActionType.SLAY_MOB, "ANY", 5, 0.0);
 
-        regStage("kael", 1, "Thermal Interrogation", "malakor:1", "Withstand Purge Commander Kael's thermal scan.",
-                "You reek of Sanctuary ozone! Our thermal hounds smell timeline jumpers a mile away. If you value your skull, bypass Overseer Thorne's reactor quickly.",
-                "Thermal scan deceived. Overseer Thorne is at the Reactor Manifold.", "thorne", 6000, "Interrogation Bypass Code", "Imperial cipher code.", Material.TRIPWIRE_HOOK, "none", false);
+        regStage("kael", 1, "Thermal Interrogation", "malakor:1", "Trip a Citadel gate lever or security lock nearby.",
+                "Smells like Sanctuary ozone! Override the cell lock lever near this wing before my hounds lock your Heat!",
+                "Alarm routed to Sector 0. Slip into Thorne's Reactor Manifold.", "thorne", 6000, "Interrogation Bypass Code", "Imperial security cipher chip.", Material.TRIPWIRE_HOOK, "none", false)
+                .withAction(StageActionType.INTERACT_BLOCK, "LEVER,IRON_DOOR,IRON_BARS,STONE_BUTTON,TRIPWIRE_HOOK,OBSERVER,REDSTONE_LAMP", 1, 30.0);
 
-        regStage("thorne", 1, "Reactor Manifold Bypass", "kael:1", "Divert reactor power manifold at the Imperial Bastion.",
-                "Warning: Reactor coolant failing! A single slip here detonates three worlds. Re-route the coolant pipes so Archivist Vael's wing stays powered.",
-                "Coolant stabilized. Archivist Vael holds the forbidden archives.", "vael", 6500, "Chrono-Manifold Key", "Magnetic valve override key.", Material.BLAST_FURNACE, "none", false);
+        regStage("thorne", 1, "Reactor Manifold Bypass", "kael:1", "Cycle a Blast Furnace, Valve, or Cauldron at the Manifold.",
+                "Coolant pressure's redlining! Crank a blast furnace or valve beside the Manifold right now or three zones go dark!",
+                "Valves steady. Archivist Vael holds the sealed Spire Wing upstairs.", "vael", 6500, "Chrono-Manifold Key", "Magnetic valve override key.", Material.BLAST_FURNACE, "none", false)
+                .withAction(StageActionType.INTERACT_BLOCK, "BLAST_FURNACE,FURNACE,SMOKER,CAULDRON,LEVER,IRON_TRAPDOOR", 1, 30.0);
 
-        regStage("vael", 1, "Spire Archives Extraction", "thorne:1", "Retrieve forbidden timeline codex from Archivist Vael.",
-                "You sought the truth? Look upon these records. In timeline 7, Corvus ruled the Empire. In timeline 9, the Void consumed everything. Take the codex to Corvus.",
-                "Truth revealed. Return to Corvus for the final breach.", "corvus", 7000, "Forbidden Timeline Codex", "Ancient tome detailing the convergence of all timelines.", Material.BOOK, "none", false);
+        regStage("vael", 1, "Spire Archives Extraction", "thorne:1", "Drop 1 Paper, Book, or Feather at Vael's reading podium.",
+                "Leave me 1 Book, Paper, or Feather on this floor so the sensors register a scribe swap—and I'll tell you Timeline 7's secret.",
+                "It's true: every future where Corvus breaks the Spire ends in fire. Return to Corvus now.", "corvus", 7000, "Sovereign Mask Splinter", "Encrypted memory fragment + Timeline 7 Archives codex.", Material.AMETHYST_SHARD, "dcnpc memory give %%player%% mem_sky_fracture", false)
+                .withAction(StageActionType.DROP_ITEM, "BOOK,PAPER,WRITABLE_BOOK,FEATHER,INK_SAC", 1, 22.0);
 
-        regStage("corvus", 4, "Spire Assault Infiltration", "vael:1", "Plan the breach of the Imperial Throne Room with Corvus.",
-                "Vael showed you the records? Then you know... The Emperor isn't just an enemy. He is what remains of my future if we fail. Kristoph, calibrate the Master Matrix!",
-                "Master Matrix calibration underway at the Forge.", "kristoph", 7500, "Vanguard Breach Charge", "Controlled antimatter charge.", Material.TNT, "none", false);
+        regStage("corvus", 4, "Spire Assault Infiltration", "vael:1", "Craft any piece of combat/supply gear (`1x`) for the final breach.",
+                "So the Emperor really is what becomes of me if we slip. Craft 1 final supply piece—anything at the bench—and meet Kristoph.",
+                "We end this cleanly. Tell Kristoph to calibrate the Prime Matrix.", "kristoph", 7500, "Vanguard Breach Charge", "Stabilized antimatter breach unit.", Material.TNT, "none", false)
+                .withAction(StageActionType.CRAFT_ITEM, "ANY", 1, 0.0);
 
-        regStage("kristoph", 5, "Master Spatial Matrix", "corvus:4", "Forge the Prime Spatial Matrix for timeline convergence.",
-                "This is the pinnacle of chrono-engineering. The Prime Spatial Matrix will allow you to breach the Emperor's throne chamber. Vector is overclocking the portal.",
-                "Gateway overclocked. Vector is standing by.", "vector", 8000, "Prime Spatial Matrix", "Legendary Keystone matrix vibrating across dimensions.", Material.NETHER_STAR, "none", false);
+        regStage("kristoph", 5, "Master Spatial Matrix", "corvus:4", "Feed 1 Tesseract Energy Cube into your Keystone.",
+                "This is the pinnacle matrix. Charge your Keystone with 1 Tesseract Cube so your buffer doesn't crack at the Throne Gate.",
+                "Prime Matrix singing cleanly! Vector is holding the portal open.", "vector", 8000, "Prime Spatial Matrix", "High-output Spire breach matrix.", Material.NETHER_STAR, "none", false)
+                .withAction(StageActionType.CHARGE_KEYSTONE, "tesseract_cube", 1, 0.0);
 
-        regStage("vector", 2, "Overclocked Gateway", "kristoph:5", "Step through the overclocked portal into the Spire Throne Room.",
-                "The portal frequency is pinned! Once you jump, there is no recall beacon. Face the Emperor and break the cycle!",
-                "Portal jumped. You stand before the Throne Room.", "emperor", 8500, "Planar Overclock Key", "Charged gateway key.", Material.ENDER_PEARL, "none", false);
+        regStage("vector", 2, "Overclocked Gateway", "kristoph:5", "Step onto the Gateway perimeter (`6m`) beside Vector.",
+                "Portal pin is sizzling! Step right up to the Gateway threshold next to me so your coordinates lock onto the Spire Throne!",
+                "Anchor locked! Step through and settle things with the Emperor.", "emperor", 8500, "Planar Overclock Key", "Spire Throne entry key.", Material.ENDER_PEARL, "none", false)
+                .withAction(StageActionType.REACH_SPOT, "GATEWAY", 1, 6.0);
 
-        regStage("emperor", 1, "Mask of Eternity", "vector:2", "Confront the Masked Sovereign at the Imperial Spire.",
-                "You finally arrived, Agent. Corvus sent you thinking you can save this world. Look beneath this mask... I am the one who survived eternity.",
-                "The Emperor's mask shattered! The Multiverse convergence begins!", "emperor", 10000, "Imperial Fragment", "Shard of the sovereign mask.", Material.NETHERITE_HELMET, "none", false);
+        regStage("emperor", 1, "Mask of Eternity", "vector:2", "Defeat 8 foes in the Spire approaches.",
+                "Still chasing Corvus's shadow? Cut through 8 more of my Citadel guard before daring to touch my mask.",
+                "Wait... that blade strike remembers the old square... Finish me then!", "emperor", 10000, "Sovereign Seal Fragment", "Fractured sliver of the Sovereign Throne crest.", Material.PRISMARINE_CRYSTALS, "dce give %%player%% sovereign_seal_fragment 1", false)
+                .withAction(StageActionType.SLAY_MOB, "ANY", 8, 0.0);
 
-        regStage("emperor", 5, "Convergence of Realities", "emperor:1", "Unify the three dimensions and forge eternal peace.",
-                "The timelines merge into one harmony. Sanctuary, the Snow Glaciers, and the Monochromatic Void are balanced forever.",
-                "THE MULTIVERSE CONVERGENCE IS COMPLETE! YOU ARE ETERNAL CHAMPION OF DRAGONCOTE!", "none", 25000, "Heart of the Multiverse", "Supreme artifact containing the balance of reality.", Material.HEART_OF_THE_SEA, "ei give %%player%% multiverse_heart 1", false);
+        regStage("emperor", 5, "Convergence of Realities", "emperor:1", "Defeat The Emperor (helly) in LowerCity Spire!",
+                "No more running between timelines, Agent. Strike me down in the Throne Room and decide what rises from the ash!",
+                "The Sovereign falls... Sanctuary, Snow, and Void beat as one timeline again.", "none", 25000, "Heart of the Multiverse", "Supreme relic + 3x Seal Fragments + Fukuoka Crate Key.", Material.HEART_OF_THE_SEA, "ei give %%player%% multiverse_heart 1; dce give %%player%% sovereign_seal_fragment 3; pcrate giveKey fukuoka %%player%% 1", false)
+                .withAction(StageActionType.SLAY_MOB, "helly,emperor,ANY_BOSS", 1, 0.0);
 
         // Ensure every character has at least Chapter 1
         for (NpcCharacter ch : characters.values()) {
@@ -427,6 +452,7 @@ public class NpcRegistry {
                 if (sec.contains("engine_type")) c.setEngineType(sec.getString("engine_type"));
                 if (sec.contains("model_id")) c.setModelId(sec.getString("model_id"));
                 if (sec.contains("bound_warp")) c.setBoundWarpAlias(sec.getString("bound_warp"));
+                if (sec.contains("venue_zone")) c.setVenueZone(sec.getString("venue_zone"));
 
                 org.bukkit.configuration.ConfigurationSection stagesSec = sec.getConfigurationSection("stages");
                 if (stagesSec != null) {
@@ -478,6 +504,30 @@ public class NpcRegistry {
                                     loadedStage.setStageLocation(new org.bukkit.Location(w, x, y, z, yaw, 0.0f));
                                 }
                             }
+                            if (sSec.contains("action_type")) {
+                                loadedStage.setActionType(StageActionType.parse(sSec.getString("action_type")));
+                            }
+                            if (sSec.contains("action_target")) {
+                                loadedStage.setActionTarget(sSec.getString("action_target"));
+                            }
+                            if (sSec.contains("action_count")) {
+                                loadedStage.setActionCount(sSec.getInt("action_count", 1));
+                            }
+                            if (sSec.contains("action_radius")) {
+                                loadedStage.setActionRadius(sSec.getDouble("action_radius", 24.0));
+                            }
+                            if (sSec.contains("action_loc_world")) {
+                                String awName = sSec.getString("action_loc_world");
+                                org.bukkit.World aw = org.bukkit.Bukkit.getWorld(awName);
+                                if (aw != null) {
+                                    loadedStage.setActionLocation(new org.bukkit.Location(
+                                            aw,
+                                            sSec.getDouble("action_loc_x"),
+                                            sSec.getDouble("action_loc_y"),
+                                            sSec.getDouble("action_loc_z")
+                                    ));
+                                }
+                            }
                             c.addStage(loadedStage);
                         } catch (NumberFormatException ignored) {}
                     }
@@ -499,6 +549,7 @@ public class NpcRegistry {
                 cfg.set(path + "skin_bw", c.getSkinBw());
                 cfg.set(path + "completion_behavior", c.getCompletionBehavior());
                 cfg.set(path + "bound_warp", c.getBoundWarpAlias());
+                cfg.set(path + "venue_zone", c.getVenueZone());
                 String secPath = path.endsWith(".") ? path.substring(0, path.length() - 1) : path;
                 org.bukkit.configuration.ConfigurationSection behaviorSec = cfg.getConfigurationSection(secPath);
                 if (behaviorSec == null) behaviorSec = cfg.createSection(secPath);
@@ -530,6 +581,16 @@ public class NpcRegistry {
                         cfg.set(stgPath + "loc_y", st.getStageLocation().getY());
                         cfg.set(stgPath + "loc_z", st.getStageLocation().getZ());
                         cfg.set(stgPath + "loc_yaw", st.getStageLocation().getYaw());
+                    }
+                    cfg.set(stgPath + "action_type", st.getActionType().name());
+                    cfg.set(stgPath + "action_target", st.getActionTarget());
+                    cfg.set(stgPath + "action_count", st.getActionCount());
+                    cfg.set(stgPath + "action_radius", st.getActionRadius());
+                    if (st.getActionLocation() != null && st.getActionLocation().getWorld() != null) {
+                        cfg.set(stgPath + "action_loc_world", st.getActionLocation().getWorld().getName());
+                        cfg.set(stgPath + "action_loc_x", st.getActionLocation().getX());
+                        cfg.set(stgPath + "action_loc_y", st.getActionLocation().getY());
+                        cfg.set(stgPath + "action_loc_z", st.getActionLocation().getZ());
                     }
                 }
             }
@@ -568,13 +629,16 @@ public class NpcRegistry {
         }
     }
 
-    private void regStage(String charId, int stageNum, String title, String requires, String obj,
-                          String dialogue, String comp, String nextId, double cash, String itemName,
-                          String itemDesc, Material icon, String cmd, boolean walk) {
+    private NpcStage regStage(String charId, int stageNum, String title, String requires, String obj,
+                              String dialogue, String comp, String nextId, double cash, String itemName,
+                              String itemDesc, Material icon, String cmd, boolean walk) {
         NpcCharacter c = characters.get(charId.toLowerCase());
         if (c != null) {
-            c.addStage(new NpcStage(charId, stageNum, title, requires, obj, dialogue, comp, nextId, cash, itemName, itemDesc, icon, cmd, walk));
+            NpcStage st = new NpcStage(charId, stageNum, title, requires, obj, dialogue, comp, nextId, cash, itemName, itemDesc, icon, cmd, walk);
+            c.addStage(st);
+            return st;
         }
+        return new NpcStage(charId, stageNum, title, requires, obj, dialogue, comp, nextId, cash, itemName, itemDesc, icon, cmd, walk);
     }
 
     public NpcCharacter getCharacter(String id) {

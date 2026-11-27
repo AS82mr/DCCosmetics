@@ -88,6 +88,18 @@ teleportation:
     cryo-purge-amount: 20
     cryo-cooldown-seconds: 5
     tpa-synergy-cooldown-heat: 15
+    motor:
+      cooldown-delay-ms: 1600
+      warning-ratio: 0.80
+      warning-cooldown-ms: 4000
+      heat-per-overheat-dash: 1
+    second-chance:
+      enabled: true
+      cost-charges: 50
+      heat-spike: 90
+      max-trigger-heat: 79
+      restore-health: 4.0
+      grace-ms: 1500
 
 # ------------------------------------------------------------------------------
 # 4. 3D NAVIGATIONAL WAYPOINT ARROW CONFIGURATION
@@ -134,4 +146,11 @@ tester:
   discord-webhook-enabled: true
   discord-webhook-url: ""
   discord-username: "Dragoncote Stat Tester"
+
+# ------------------------------------------------------------------------------
+# 8. STORAGE VAULTS CAPACITY & MILESTONE FALLBACK
+# ------------------------------------------------------------------------------
+vaults:
+  max-cap: 24
+  milestone-gem-fallback: 75
 

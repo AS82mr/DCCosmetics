@@ -1,6 +1,9 @@
 package dc.dcessentials.core.placeholders;
 
 import dc.dccosmetics.DCCosmetics;
+import dc.dcessentials.core.util.AdaptHook;
+import dc.dcessentials.core.util.ColorUtil;
+import dc.dcessentials.modules.items.util.FontImageUtil;
 import dc.dcessentials.modules.rng.RngModel;
 import dc.dcessentials.modules.teleportation.KeystoneProfile;
 import me.clip.placeholderapi.PlaceholderAPI;
@@ -119,6 +122,220 @@ public class DCEssentialsExpansion extends PlaceholderExpansion {
                 return "COMPACT";
             }
 
+            case "pv_unlocked": {
+                var vs = DCCosmetics.getInstance().getVaultService();
+                return String.valueOf(vs != null ? vs.getUnlockedVaultCount(player) : 0);
+            }
+
+            case "pv_max": {
+                var vs = DCCosmetics.getInstance().getVaultService();
+                return String.valueOf(vs != null ? vs.getMaxCap() : 24);
+            }
+
+            case "pv_at_cap": {
+                var vs = DCCosmetics.getInstance().getVaultService();
+                return String.valueOf(vs != null && vs.isAtCap(player));
+            }
+
+            case "cost_reduction":
+            case "cost_reduction_raw": {
+                var itemMod = DCCosmetics.getInstance().getItemModule();
+                if (itemMod == null || itemMod.getStatAggregator() == null) {
+                    return pLower.equals("cost_reduction_raw") ? "0" : "0%";
+                }
+                double pct = itemMod.getStatAggregator().getCostEfficiencyBreakdown(player).effectivePct();
+                String num = (Math.abs(pct - Math.rint(pct)) < 1e-4)
+                        ? String.valueOf((long) Math.rint(pct))
+                        : String.format(Locale.US, "%.1f", pct);
+                return pLower.equals("cost_reduction_raw") ? num : (num + "%");
+            }
+
+            case "heat_reduction": {
+                var itemMod = DCCosmetics.getInstance().getItemModule();
+                if (itemMod == null || itemMod.getStatAggregator() == null) return "0%";
+                double pct = itemMod.getStatAggregator().getHeatResistanceBreakdown(player).effectiveHeatReductionPct();
+                String num = (Math.abs(pct - Math.rint(pct)) < 1e-4)
+                        ? String.valueOf((long) Math.rint(pct))
+                        : String.format(Locale.US, "%.1f", pct);
+                return num + "%";
+            }
+
+            case "taming_level":
+                return String.valueOf(AdaptHook.getSkillLevel(player, "taming"));
+
+            case "skill_wisdom":
+                return String.valueOf(AdaptHook.getWisdom(player));
+
+            case "skill_multiplier":
+                return String.format(Locale.US, "%.2fx", AdaptHook.getGlobalMultiplier(player));
+
+            case "forge_active": {
+                if (player == null) return "0";
+                var fm = DCCosmetics.getInstance().getForgeManager();
+                if (fm == null) return "0";
+                return String.valueOf(fm.getProfile(player).getActiveCount());
+            }
+
+            case "forge_ready": {
+                if (player == null) return "0";
+                var fm = DCCosmetics.getInstance().getForgeManager();
+                if (fm == null) return "0";
+                return String.valueOf(fm.getProfile(player).getReadyCount());
+            }
+
+            case "forge_bays": {
+                if (player == null) return "3/5";
+                var fm = DCCosmetics.getInstance().getForgeManager();
+                if (fm == null) return "3/5";
+                return fm.getProfile(player).getUnlockedBays() + "/" + dc.dcessentials.modules.forge.PlayerForgeProfile.MAX_BAYS;
+            }
+
+            case "forge_total": {
+                if (player == null) return "0";
+                var fm = DCCosmetics.getInstance().getForgeManager();
+                if (fm == null) return "0";
+                return String.valueOf(fm.getProfile(player).getTotalForged());
+            }
+
+            case "forge_summary": {
+                if (player == null) return "&7⚒ Idle";
+                var fm = DCCosmetics.getInstance().getForgeManager();
+                if (fm == null) return "&7⚒ Idle";
+                var fp = fm.getProfile(player);
+                int ready = fp.getReadyCount();
+                if (ready > 0) return "&#10B981✓ " + ready + " Ready";
+                int active = fp.getActiveCount();
+                if (active > 0) return "&#FBBF24⚒ " + active + "/" + fp.getUnlockedBays() + " Forging";
+                return "&7⚒ Idle";
+            }
+
+            case "level":
+            case "clearance_level": {
+                var dcXp = DCCosmetics.getInstance().getDcXpService();
+                return String.valueOf(dcXp != null ? dcXp.getLevel(player) : 1);
+            }
+
+            case "level_colored": {
+                var dcXp = DCCosmetics.getInstance().getDcXpService();
+                int lvl = dcXp != null ? dcXp.getLevel(player) : 1;
+                var b = dc.dcessentials.modules.clearance.ClearanceBracket.fromLevel(lvl);
+                return b.getColor() + "Lv." + lvl;
+            }
+
+            case "level_title": {
+                var dcXp = DCCosmetics.getInstance().getDcXpService();
+                int lvl = dcXp != null ? dcXp.getLevel(player) : 1;
+                return dc.dcessentials.modules.clearance.ClearanceBracket.fromLevel(lvl).getFormattedTag(lvl);
+            }
+
+            case "level_tag": {
+                var dcXp = DCCosmetics.getInstance().getDcXpService();
+                int lvl = dcXp != null ? dcXp.getLevel(player) : 1;
+                return dc.dcessentials.modules.items.util.FontImageUtil.clearanceTag(lvl);
+            }
+
+            case "keystone_tag": {
+                return dc.dcessentials.modules.items.util.FontImageUtil.tag(
+                        dc.dcessentials.modules.teleportation.KeystoneLoreTokens.resolveKeystoneStateTagKey(profile));
+            }
+
+            case "energy_bar": {
+                int cap = Math.max(1, DCCosmetics.getInstance().getTeleportationManager().getEnergyService()
+                        .getEffectiveMaxEnergy(player, profile));
+                return dc.dcessentials.modules.items.util.FontImageUtil.buildSegmentedBar(
+                        "prog_bar", (double) profile.usableEnergy() / cap, 10);
+            }
+
+            case "micro_bar": {
+                return dc.dcessentials.modules.items.util.FontImageUtil.buildSegmentedBar(
+                        "prog_bar", (double) profile.getMicro() / dc.dcessentials.modules.teleportation.KeystoneProfile.MICRO_PER_CHARGE, 10);
+            }
+
+            case "heat_bar": {
+                return dc.dcessentials.modules.items.util.FontImageUtil.buildHeatBar(profile.getHeat() / 100.0, 10);
+            }
+
+            case "motor_pct": {
+                var teleMgr = DCCosmetics.getInstance().getTeleportationManager();
+                teleMgr.getEnergyService().tickMotorCooling(player, profile);
+                double tol = Math.max(1.0, profile.getTier().getMotorTolerance());
+                int pct = (int) Math.min(100, Math.round((profile.getMotorStrain() / tol) * 100.0));
+                return String.valueOf(pct);
+            }
+
+            case "motor_bar": {
+                var teleMgr = DCCosmetics.getInstance().getTeleportationManager();
+                teleMgr.getEnergyService().tickMotorCooling(player, profile);
+                double tol = Math.max(1.0, profile.getTier().getMotorTolerance());
+                return dc.dcessentials.modules.items.util.FontImageUtil.buildHeatBar(
+                        Math.min(1.0, profile.getMotorStrain() / tol), 10);
+            }
+
+            case "motor_tolerance":
+                return String.valueOf((int) profile.getTier().getMotorTolerance());
+
+            case "motor_overheating": {
+                var teleMgr = DCCosmetics.getInstance().getTeleportationManager();
+                teleMgr.getEnergyService().tickMotorCooling(player, profile);
+                double tol = Math.max(1.0, profile.getTier().getMotorTolerance());
+                return String.valueOf(profile.getMotorStrain() >= tol * teleMgr.getMotorWarningRatio());
+            }
+
+            case "second_chance_ready": {
+                var teleMgr = DCCosmetics.getInstance().getTeleportationManager();
+                return String.valueOf(teleMgr.getEnergyService().isSecondChanceReady(player, profile));
+            }
+
+            case "level_title_raw": {
+                var dcXp = DCCosmetics.getInstance().getDcXpService();
+                int lvl = dcXp != null ? dcXp.getLevel(player) : 1;
+                return dc.dcessentials.modules.clearance.ClearanceBracket.fromLevel(lvl).getTitle();
+            }
+
+            case "dc_xp": {
+                var dcXp = DCCosmetics.getInstance().getDcXpService();
+                return String.valueOf(dcXp != null ? dcXp.getXpIntoCurrentLevel(player) : 0);
+            }
+
+            case "dc_xp_req": {
+                var dcXp = DCCosmetics.getInstance().getDcXpService();
+                return String.valueOf(dcXp != null ? dcXp.getXpRequiredForNextLevel(player) : 80);
+            }
+
+            case "dc_xp_total": {
+                var dcXp = DCCosmetics.getInstance().getDcXpService();
+                return String.valueOf(dcXp != null ? dcXp.getTotalDcXp(player) : 0);
+            }
+
+            case "dc_xp_pct": {
+                var dcXp = DCCosmetics.getInstance().getDcXpService();
+                if (dcXp == null) return "0%";
+                int cur = dcXp.getXpIntoCurrentLevel(player);
+                int req = Math.max(1, dcXp.getXpRequiredForNextLevel(player));
+                return Math.min(100, (int) Math.round((cur * 100.0) / req)) + "%";
+            }
+
+            case "dc_xp_bar": {
+                var dcXp = DCCosmetics.getInstance().getDcXpService();
+                double ratio = 0.0;
+                if (dcXp != null) {
+                    int cur = dcXp.getXpIntoCurrentLevel(player);
+                    int req = Math.max(1, dcXp.getXpRequiredForNextLevel(player));
+                    ratio = Math.min(1.0, (double) cur / req);
+                }
+                return dc.dcessentials.modules.items.util.FontImageUtil.buildSegmentedBar("dc_bar", ratio, 10);
+            }
+
+            case "luck":
+            case "luck_raw": {
+                var rng = DCCosmetics.getInstance().getRngManager();
+                double pct = rng != null ? rng.getPlayerConvergenceLuckPct(player) : 0.0;
+                String num = (Math.abs(pct - Math.rint(pct)) < 1e-4)
+                        ? String.valueOf((long) Math.rint(pct))
+                        : String.format(Locale.US, "%.1f", pct);
+                return pLower.equals("luck_raw") ? num : ("+" + num + "%");
+            }
+
             case "keystone_efficiency":
             case "keystone_insulation":
                 return profile.getTier().getEfficiencyText();
@@ -200,8 +417,59 @@ public class DCEssentialsExpansion extends PlaceholderExpansion {
                 if (fac instanceof String f) return f;
                 return "Resistance";
 
+            case "siege_status": {
+                var bm = DCCosmetics.getInstance().getBastionManager();
+                return ColorUtil.colorize((bm != null && bm.isSiegeOpen()) ? "&#EF4444OPEN" : "&#34D399FORTIFIED");
+            }
+
+            case "siege_countdown": {
+                var bm = DCCosmetics.getInstance().getBastionManager();
+                return bm != null ? dc.dcessentials.modules.guilds.service.BastionManager.formatDuration(bm.getSecondsUntilNextTransition()) : "--";
+            }
+
+            case "bastion_status": {
+                var bm = DCCosmetics.getInstance().getBastionManager();
+                if (bm == null) return ColorUtil.colorize("&7Offline");
+                var b = bm.getBastionForPlayer(player);
+                return ColorUtil.colorize(b != null ? ("&#38BDF8Core Lv." + b.getCoreLevel() + " &8(" + Math.round(b.getCoreHp()) + " HP)") : "&7None");
+            }
+
+            case "bastion_core_level": {
+                var bm = DCCosmetics.getInstance().getBastionManager();
+                var b = bm != null ? bm.getBastionForPlayer(player) : null;
+                return String.valueOf(b != null ? b.getCoreLevel() : 0);
+            }
+
+            case "bastion_power": {
+                var bm = DCCosmetics.getInstance().getBastionManager();
+                var b = bm != null ? bm.getBastionForPlayer(player) : null;
+                if (b == null) return "0/0";
+                var net = bm.getCableService().recalculate(b);
+                return net.poweredExtractors() + "/" + net.maxExtractors() + " Ext | " + net.poweredTurrets() + "/" + net.maxTurrets() + " Tur";
+            }
+
+            case "bastion_standing": {
+                var bm = DCCosmetics.getInstance().getBastionManager();
+                if (bm == null) return ColorUtil.colorize("&7None");
+                var b = bm.getBastionAt(player.getLocation());
+                return ColorUtil.colorize(b != null ? ("&#FBBF24" + b.getGuildName() + " &8(Lv." + b.getCoreLevel() + ")") : "&7Standard Claim");
+            }
+
             default:
                 break;
+        }
+
+        if (pLower.startsWith("bastion_claim_")) {
+            var bm = DCCosmetics.getInstance().getBastionManager();
+            if (bm == null) return ColorUtil.colorize("&7None");
+            try {
+                long cid = Long.parseLong(pLower.substring("bastion_claim_".length()).trim());
+                var b = bm.getBastionByClaimId(cid);
+                if (b != null) {
+                    return ColorUtil.colorize("&#38BDF8Bastion Lv." + b.getCoreLevel() + " (" + Math.round(b.getCoreHp()) + " HP)");
+                }
+            } catch (NumberFormatException ignored) {}
+            return ColorUtil.colorize("&7Standard Claim");
         }
 
         // ====================================================================
@@ -463,11 +731,11 @@ public class DCEssentialsExpansion extends PlaceholderExpansion {
                 return pct + "%";
             }
             case "xp_bar": {
-                if (spec == null) return "&8□□□□□□□□□□";
-                if (level >= spec.getMaxLevel()) return formatProgressBar(100);
+                if (spec == null) return FontImageUtil.buildSegmentedBar("dc_bar", 0.0, 10);
+                if (level >= spec.getMaxLevel()) return FontImageUtil.buildSegmentedBar("dc_bar", 1.0, 10);
                 double req = spec.getXpRequiredForNextLevel(level, pm.getConfig());
-                int pct = req > 0 ? (int) Math.min(100, Math.round((xp / req) * 100.0)) : 0;
-                return formatProgressBar(pct);
+                double ratio = req > 0 ? Math.min(1.0, Math.max(0.0, xp / req)) : 0.0;
+                return FontImageUtil.buildSegmentedBar("dc_bar", ratio, 10);
             }
             case "category":
                 return spec != null ? spec.getCategory().getDisplayName() : "None";
@@ -672,12 +940,7 @@ public class DCEssentialsExpansion extends PlaceholderExpansion {
     }
 
     private String formatProgressBar(int pct) {
-        int filled = Math.min(10, Math.max(0, pct / 10));
-        StringBuilder sb = new StringBuilder("&a");
-        for (int i = 0; i < filled; i++) sb.append("■");
-        sb.append("&7");
-        for (int i = filled; i < 10; i++) sb.append("□");
-        return sb.toString();
+        return FontImageUtil.buildSegmentedBar("rng_bar", Math.min(1.0, Math.max(0.0, pct / 100.0)), 10);
     }
 
     public static Object getSkriptVar(String varName) {

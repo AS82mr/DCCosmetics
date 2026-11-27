@@ -8,7 +8,10 @@ import com.comphenix.protocol.events.PacketAdapter;
 import com.comphenix.protocol.events.PacketContainer;
 import com.comphenix.protocol.events.PacketEvent;
 import com.comphenix.protocol.reflect.StructureModifier;
+import com.comphenix.protocol.wrappers.WrappedChatComponent;
 import dc.dccosmetics.DCCosmetics;
+import dc.dcessentials.core.util.ColorUtil;
+import dc.dcessentials.core.util.DCMessage;
 import dc.dcessentials.modules.items.model.DCEItem;
 import dc.dcessentials.modules.items.model.ItemCategory;
 import dc.dcessentials.modules.items.model.ItemRegistry;
@@ -18,6 +21,7 @@ import dc.dcessentials.modules.teleportation.KeystoneDetector;
 import dc.dcessentials.modules.teleportation.KeystoneLoreTokens;
 import dc.dcessentials.modules.teleportation.KeystoneProfile;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.GameMode;
 import org.bukkit.entity.Player;
@@ -36,6 +40,7 @@ public class TooltipPacketListener {
     private final ScrollRegistry scrollRegistry;
     private final TooltipModeService modeService;
     private PacketAdapter packetAdapter;
+    private PacketAdapter chatAdapter;
 
     public TooltipPacketListener(
             DCCosmetics plugin,
@@ -97,6 +102,7 @@ public class TooltipPacketListener {
             };
 
             pm.addPacketListener(this.packetAdapter);
+            registerChatSanitizer(pm);
             plugin.getLogger().info("[DCEssentials] Registered ProtocolLib TooltipPacketListener (" + types.size() + " packet types).");
             return true;
         } catch (Throwable t) {
@@ -105,12 +111,80 @@ public class TooltipPacketListener {
         }
     }
 
+    private void registerChatSanitizer(ProtocolManager pm) {
+        try {
+            if (!PacketType.Play.Server.SYSTEM_CHAT.isSupported()) return;
+            this.chatAdapter = new PacketAdapter(plugin, ListenerPriority.HIGH, PacketType.Play.Server.SYSTEM_CHAT) {
+                @Override
+                public void onPacketSending(PacketEvent event) {
+                    if (event.isCancelled()) return;
+                    PacketContainer packet = event.getPacket();
+                    try {
+                        StructureModifier<WrappedChatComponent> chats = packet.getChatComponents();
+                        if (chats != null && chats.size() > 0) {
+                            WrappedChatComponent wcc = chats.readSafely(0);
+                            if (wcc != null) {
+                                Component comp = GsonComponentSerializer.gson().deserialize(wcc.getJson());
+                                String plain = PlainTextComponentSerializer.plainText().serialize(comp);
+                                Component cleaned = sanitizeGriefPrevChat(plain);
+                                if (cleaned != null) {
+                                    chats.write(0, WrappedChatComponent.fromJson(GsonComponentSerializer.gson().serialize(cleaned)));
+                                    return;
+                                }
+                            }
+                        }
+                        StructureModifier<Object> mods = packet.getModifier();
+                        for (int i = 0; i < mods.size(); i++) {
+                            Object val = mods.readSafely(i);
+                            if (val instanceof Component advComp) {
+                                String plain = PlainTextComponentSerializer.plainText().serialize(advComp);
+                                Component cleaned = sanitizeGriefPrevChat(plain);
+                                if (cleaned != null) {
+                                    mods.write(i, cleaned);
+                                    return;
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            };
+            pm.addPacketListener(this.chatAdapter);
+        } catch (Throwable ignored) {}
+    }
+
+    private Component sanitizeGriefPrevChat(String plain) {
+        if (plain == null || plain.isEmpty()) return null;
+        if (!plain.contains("before opening a GUI again")
+                && !plain.contains("&7&l<&#3C7873")
+                && !plain.contains("&#3C7873D")) {
+            return null;
+        }
+        if (plain.contains("before opening a GUI again")) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("wait\\s+(\\d+)\\s+second", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(plain);
+            if (m.find()) {
+                int secs = Integer.parseInt(m.group(1));
+                if (secs > 0) {
+                    return ColorUtil.toComponent(DCMessage.error("Wait &#FFFFFF" + secs + "s &#FCA5A5before opening another menu."));
+                }
+            }
+            return ColorUtil.toComponent(DCMessage.error("Wait a moment before opening another menu."));
+        }
+        String stripped = plain.replaceAll("^&7&l<(?:&#[0-9A-Fa-f]{6}.)*?Dragoncote&7>\\s*", "");
+        return ColorUtil.toComponent(DCMessage.general(stripped));
+    }
+
     public void unregister() {
         if (this.packetAdapter != null) {
             try {
                 ProtocolLibrary.getProtocolManager().removePacketListener(this.packetAdapter);
             } catch (Throwable ignored) {}
             this.packetAdapter = null;
+        }
+        if (this.chatAdapter != null) {
+            try {
+                ProtocolLibrary.getProtocolManager().removePacketListener(this.chatAdapter);
+            } catch (Throwable ignored) {}
+            this.chatAdapter = null;
         }
     }
 
@@ -191,6 +265,9 @@ public class TooltipPacketListener {
         if (original == null || original.getType().isAir() || !original.hasItemMeta()) {
             return null;
         }
+        if (dc.dcessentials.core.gui.GemShopGuiFrame.shouldSkipTooltipRewrite(original.getItemMeta())) {
+            return null;
+        }
 
         TooltipMode mode = modeService.getEffectiveMode(viewer.getUniqueId());
         boolean isKeystone = KeystoneDetector.isKeystone(original);
@@ -218,6 +295,10 @@ public class TooltipPacketListener {
                 && !isScroll
                 && !isPet
                 && !TooltipRenderer.hasMatchingEnchantSignature(original.getItemMeta());
+        boolean needLayoutHeal = dceItem != null
+                && !isScroll
+                && !isPet
+                && !TooltipRenderer.hasMatchingLayoutVersion(original.getItemMeta());
         boolean needExpanded = mode == TooltipMode.EXPANDED && isDce;
         // Fallback: if an item accidentally had EXPANDED lore baked onto its server ItemStack
         // (e.g. via Creative inventory packet writeback), re-compact it on the wire in COMPACT mode.
@@ -226,12 +307,12 @@ public class TooltipPacketListener {
         // In COMPACT mode, Keystone lore tokens are already baked directly onto the server-side
         // ItemStack by KeystoneLoreTokens. Avoiding wire-only mutation in COMPACT mode ensures
         // 100% client-server HashedStack parity when moving Keystones in inventory.
-        if (!needExpanded && !needCompactHeal && !needStyleHeal && !needEnchantHeal) {
+        if (!needExpanded && !needCompactHeal && !needStyleHeal && !needEnchantHeal && !needLayoutHeal) {
             return null;
         }
 
         ItemStack clone = null;
-        if (needExpanded || needCompactHeal || needStyleHeal || needEnchantHeal) {
+        if (needExpanded || needCompactHeal || needStyleHeal || needEnchantHeal || needLayoutHeal) {
             if (dceItem != null) {
                 if (isScroll || (isPet && needStyleHeal && !needExpanded && !needCompactHeal)) {
                     if (needStyleHeal) {

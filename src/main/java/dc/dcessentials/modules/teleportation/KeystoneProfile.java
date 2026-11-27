@@ -28,6 +28,14 @@ public class KeystoneProfile {
     private volatile long lastNexusIncursion = 0;
     private volatile Location backLocation = null;
 
+    // Transient motor-overheat strain & Second-Chance runtime tracking
+    private volatile double motorStrain = 0.0;
+    private volatile long lastMotorCastMs = 0L;
+    private volatile long lastMotorWarningMs = 0L;
+    private volatile Location lastSafeGroundLocation = null;
+    private volatile long secondChanceGraceUntilMs = 0L;
+    private volatile long lastSecondChanceMs = 0L;
+
     public KeystoneProfile(UUID uuid) {
         this.uuid = uuid;
     }
@@ -287,6 +295,10 @@ public class KeystoneProfile {
         addHeatInternal(delta, DEFAULT_OVERLOAD_CLEAR_BELOW);
     }
 
+    public synchronized void addHeat(int delta, int overloadClearBelow) {
+        addHeatInternal(delta, overloadClearBelow);
+    }
+
     public synchronized void reduceHeat(int delta) {
         reduceHeat(delta, DEFAULT_OVERLOAD_CLEAR_BELOW);
     }
@@ -331,6 +343,58 @@ public class KeystoneProfile {
 
     public Location getBackLocation() { return backLocation; }
     public synchronized void setBackLocation(Location backLocation) { this.backLocation = backLocation; }
+
+    public synchronized void decayMotorStrain(long delayMs, double coolPerSec) {
+        if (motorStrain <= 0.0) {
+            motorStrain = 0.0;
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long elapsedMs = now - lastMotorCastMs;
+        if (elapsedMs > Math.max(0L, delayMs) && coolPerSec > 0.0) {
+            double restSec = (elapsedMs - Math.max(0L, delayMs)) / 1000.0;
+            motorStrain = Math.max(0.0, motorStrain - (restSec * coolPerSec));
+            // Advance anchor so repeated reads do not double-subtract already cooled time
+            lastMotorCastMs = now - Math.max(0L, delayMs);
+        }
+    }
+
+    public synchronized double recordMotorCast(double units, double maxCap, long delayMs, double coolPerSec) {
+        decayMotorStrain(delayMs, coolPerSec);
+        long now = System.currentTimeMillis();
+        this.lastMotorCastMs = now;
+        this.motorStrain = Math.min(Math.max(1.0, maxCap), Math.max(0.0, this.motorStrain + Math.max(0.0, units)));
+        return this.motorStrain;
+    }
+
+    public double getMotorStrain() { return motorStrain; }
+
+    public synchronized void resetMotorStrain() {
+        this.motorStrain = 0.0;
+        this.lastMotorCastMs = 0L;
+        this.lastMotorWarningMs = 0L;
+    }
+
+    public long getLastMotorWarningMs() { return lastMotorWarningMs; }
+    public synchronized void setLastMotorWarningMs(long lastMotorWarningMs) { this.lastMotorWarningMs = lastMotorWarningMs; }
+
+    public Location getLastSafeGroundLocation() { return lastSafeGroundLocation; }
+    public synchronized void updateSafeGroundLocation(Location loc) {
+        this.lastSafeGroundLocation = loc != null ? loc.clone() : null;
+    }
+
+    public long getSecondChanceGraceUntilMs() { return secondChanceGraceUntilMs; }
+    public synchronized void armSecondChanceGrace(long durationMs) {
+        long now = System.currentTimeMillis();
+        this.lastSecondChanceMs = now;
+        this.secondChanceGraceUntilMs = now + Math.max(0L, durationMs);
+    }
+
+    public boolean isInSecondChanceGrace() {
+        return System.currentTimeMillis() < secondChanceGraceUntilMs;
+    }
+
+    public long getLastSecondChanceMs() { return lastSecondChanceMs; }
 
     public long getUpdatedAt() { return updatedAt; }
     public boolean isDirty() { return dirty; }

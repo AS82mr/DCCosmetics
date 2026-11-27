@@ -178,8 +178,10 @@ public class KeystoneItemListener implements Listener {
 
         if (pp != null) {
             ItemStack equipped = pp.getEquipment("keystone");
-            if (equipped == null || equipped.getType().isAir() || KeystoneDetector.tierOf(equipped) == KeystoneTier.NONE) {
-                // Slot 11 is empty: auto-equip 1 from hand
+            boolean emptySlot = (equipped == null || equipped.getType().isAir() || KeystoneDetector.tierOf(equipped) == KeystoneTier.NONE);
+
+            if (emptySlot || player.isSneaking()) {
+                ItemStack previousEquipped = emptySlot ? null : equipped.clone();
                 ItemStack toEquip = handItem.clone();
                 toEquip.setAmount(1);
                 if (handItem.getAmount() > 1) {
@@ -194,6 +196,13 @@ public class KeystoneItemListener implements Listener {
 
                 pp.setEquipment("keystone", toEquip);
                 profileMgr.saveProfile(player);
+
+                if (previousEquipped != null && !previousEquipped.getType().isAir()) {
+                    var leftovers = player.getInventory().addItem(previousEquipped);
+                    for (ItemStack drop : leftovers.values()) {
+                        player.getWorld().dropItemNaturally(player.getLocation(), drop);
+                    }
+                }
 
                 kProfile.setTier(itemTier);
                 int effMax = teleMgr.getEnergyService().getEffectiveMaxEnergy(player, kProfile);
@@ -217,9 +226,20 @@ public class KeystoneItemListener implements Listener {
                 if (itemMod != null && itemMod.getStatAggregator() != null) {
                     itemMod.getStatAggregator().invalidate(player);
                 }
+                KeystoneLoreTokens.scheduleInventoryRefresh(player);
 
                 player.playSound(player.getLocation(), Sound.ITEM_ARMOR_EQUIP_DIAMOND, 0.9f, 1.1f);
-                DCMessage.sendGeneral(player, "Equipped " + itemTier.getDisplayName() + " &#0CBF93into your &#38BDF8/profile &#0CBF93(Capacity: &#FFFFFF" + effMax + " 🗲&#0CBF93)!");
+                DCMessage.sendGeneral(player, (previousEquipped != null ? "Swapped to " : "Equipped ")
+                        + itemTier.getDisplayName() + " &#0CBF93in &#38BDF8/profile &#0CBF93(Capacity: &#FFFFFF" + effMax + " 🗲&#0CBF93)!");
+                if (previousEquipped != null) {
+                    return; // Stay in-world cleanly on Shift+Right-Click swap
+                }
+            } else {
+                KeystoneTier eqTier = KeystoneDetector.tierOf(equipped);
+                if (eqTier != itemTier) {
+                    DCMessage.sendInfo(player, "Keystone already equipped in &#38BDF8/profile &#BAE6FD("
+                            + eqTier.getDisplayName() + "&#BAE6FD). Shift+Right-Click to swap!");
+                }
             }
         }
 

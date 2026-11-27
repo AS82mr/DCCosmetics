@@ -19,12 +19,20 @@ public class CosmeticWatcher extends BukkitRunnable {
         this.plugin = plugin;
         // Pre-populate all timestamps on startup to prevent false reload alerts on boot
         recordInitialFile(new File(plugin.getDataFolder(), "config.yml"));
-        recordInitialFile(new File(plugin.getDataFolder(), "events.yml"));
         recordInitialFile(new File(plugin.getDataFolder(), "profile.yml"));
         recordInitialFile(new File(plugin.getDataFolder(), "customise.yml"));
-        recordInitialFile(new File(plugin.getDataFolder(), "gui.yml"));
-        recordInitialFile(new File(plugin.getDataFolder(), "items.yml"));
-        recordInitialFile(new File(plugin.getDataFolder(), "scrolls.yml"));
+        recordInitialFile(new File(plugin.getDataFolder(), "rarities.yml"));
+        recordInitialFile(new File(plugin.getDataFolder(), "enchants.yml"));
+        recordInitialFile(new File(plugin.getDataFolder(), "forge.yml"));
+        recordInitialFile(new File(plugin.getDataFolder(), "Events/events.yml"));
+        recordInitialFile(new File(plugin.getDataFolder(), "Events/casino_vip.yml"));
+        recordInitialFile(new File(plugin.getDataFolder(), "Events/casino_butler.yml"));
+        recordInitialFile(new File(plugin.getDataFolder(), "items/scrolls.yml"));
+        recordInitialFile(new File(plugin.getDataFolder(), "drops/rng_tables.yml"));
+        recordInitialFile(new File(plugin.getDataFolder(), "drops/pity_tables.yml"));
+        recordInitialFile(new File(plugin.getDataFolder(), "drops/loot_pools.yml"));
+        recordInitialFile(new File(plugin.getDataFolder(), "pets/pets_config.yml"));
+        recordInitialFile(new File(plugin.getDataFolder(), "guilds/bastions.yml"));
         recordInitialFile(dc.dccosmetics.wardrobe.WardrobeManager.getWardrobeConfigFile());
         recordInitialFolder(new File(plugin.getDataFolder(), "npc"));
         recordInitialFolder(new File(plugin.getDataFolder(), "npcs"));
@@ -54,12 +62,20 @@ public class CosmeticWatcher extends BukkitRunnable {
     @Override
     public void run() {
         checkConfig(new File(plugin.getDataFolder(), "config.yml"));
-        checkConfig(new File(plugin.getDataFolder(), "events.yml"));
         checkConfig(new File(plugin.getDataFolder(), "profile.yml"));
         checkConfig(new File(plugin.getDataFolder(), "customise.yml"));
-        checkConfig(new File(plugin.getDataFolder(), "gui.yml"));
-        checkConfig(new File(plugin.getDataFolder(), "items.yml"));
-        checkConfig(new File(plugin.getDataFolder(), "scrolls.yml"));
+        checkConfig(new File(plugin.getDataFolder(), "rarities.yml"));
+        checkConfig(new File(plugin.getDataFolder(), "enchants.yml"));
+        checkConfig(new File(plugin.getDataFolder(), "forge.yml"));
+        checkConfig(new File(plugin.getDataFolder(), "Events/events.yml"));
+        checkConfig(new File(plugin.getDataFolder(), "Events/casino_vip.yml"));
+        checkConfig(new File(plugin.getDataFolder(), "Events/casino_butler.yml"));
+        checkConfig(new File(plugin.getDataFolder(), "items/scrolls.yml"));
+        checkConfig(new File(plugin.getDataFolder(), "drops/rng_tables.yml"));
+        checkConfig(new File(plugin.getDataFolder(), "drops/pity_tables.yml"));
+        checkConfig(new File(plugin.getDataFolder(), "drops/loot_pools.yml"));
+        checkConfig(new File(plugin.getDataFolder(), "pets/pets_config.yml"));
+        checkConfig(new File(plugin.getDataFolder(), "guilds/bastions.yml"));
         checkWardrobeConfig(dc.dccosmetics.wardrobe.WardrobeManager.getWardrobeConfigFile());
         checkNpcFolder(new File(plugin.getDataFolder(), "npc"));
         checkNpcFolder(new File(plugin.getDataFolder(), "npcs"));

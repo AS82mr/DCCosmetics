@@ -33,23 +33,20 @@ public class MasteryBoosterListener implements Listener {
         ItemStack weapon = killer.getInventory().getItemInMainHand();
         if (weapon.getType().isAir() || !weapon.hasItemMeta()) return;
 
-        ItemMeta meta = weapon.getItemMeta();
-        PersistentDataContainer pdc = meta.getPersistentDataContainer();
-        if (!pdc.has(ScrollDragListener.SOCKET_MASTERY_KEY, PersistentDataType.STRING)) return;
+        java.util.List<String> installed = dc.dcessentials.modules.items.util.SocketCapacityHelper.getInstalledScrollIds(
+                weapon, dc.dcessentials.modules.items.scroll.ScrollType.MASTERY);
+        if (installed.isEmpty()) return;
 
-        String scrollId = pdc.get(ScrollDragListener.SOCKET_MASTERY_KEY, PersistentDataType.STRING);
-        if (scrollId == null) return;
-
-        ScrollModel scroll = scrollRegistry.getScroll(scrollId);
-        if (scroll == null) return;
-
-        String skillId = scroll.getMechanic("skill_id", "swords");
-        double multiplier = scroll.getMechanic("xp_multiplier", 1.20);
         double bonusBase = event.getEntity() instanceof Monster ? 15.0 : 5.0;
-        double bonusXp = bonusBase * (multiplier - 1.0);
-
-        if (bonusXp > 0) {
-            AdaptHook.giveXp(killer, skillId, bonusXp);
+        for (String scrollId : installed) {
+            ScrollModel scroll = scrollRegistry.getScroll(scrollId);
+            if (scroll == null) continue;
+            String skillId = scroll.getMechanic("skill_id", "swords");
+            double multiplier = scroll.getMechanic("xp_multiplier", 1.20);
+            double bonusXp = bonusBase * (multiplier - 1.0);
+            if (bonusXp > 0) {
+                AdaptHook.giveXp(killer, skillId, bonusXp);
+            }
         }
     }
 
@@ -59,23 +56,22 @@ public class MasteryBoosterListener implements Listener {
         ItemStack tool = player.getInventory().getItemInMainHand();
         if (tool.getType().isAir() || !tool.hasItemMeta()) return;
 
-        ItemMeta meta = tool.getItemMeta();
-        PersistentDataContainer pdc = meta.getPersistentDataContainer();
-        if (!pdc.has(ScrollDragListener.SOCKET_MASTERY_KEY, PersistentDataType.STRING)) return;
-
-        String scrollId = pdc.get(ScrollDragListener.SOCKET_MASTERY_KEY, PersistentDataType.STRING);
-        if (scrollId == null) return;
-
-        ScrollModel scroll = scrollRegistry.getScroll(scrollId);
-        if (scroll == null) return;
-
-        String skillId = scroll.getMechanic("skill_id", "pickaxe");
-        double multiplier = scroll.getMechanic("xp_multiplier", 1.20);
-
         String matName = event.getBlock().getType().name();
-        if (matName.contains("ORE") || matName.contains("DEBRIS") || matName.contains("AMETHYST")) {
+        if (!matName.contains("ORE") && !matName.contains("DEBRIS") && !matName.contains("AMETHYST")) return;
+
+        java.util.List<String> installed = dc.dcessentials.modules.items.util.SocketCapacityHelper.getInstalledScrollIds(
+                tool, dc.dcessentials.modules.items.scroll.ScrollType.MASTERY);
+        if (installed.isEmpty()) return;
+
+        for (String scrollId : installed) {
+            ScrollModel scroll = scrollRegistry.getScroll(scrollId);
+            if (scroll == null) continue;
+            String skillId = scroll.getMechanic("skill_id", "pickaxe");
+            double multiplier = scroll.getMechanic("xp_multiplier", 1.20);
             double bonusXp = 10.0 * (multiplier - 1.0);
-            AdaptHook.giveXp(player, skillId, bonusXp);
+            if (bonusXp > 0) {
+                AdaptHook.giveXp(player, skillId, bonusXp);
+            }
         }
     }
 }

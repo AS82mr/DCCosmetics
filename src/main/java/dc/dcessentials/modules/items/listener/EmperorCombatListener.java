@@ -27,7 +27,9 @@ import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitRunnable;
 
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -50,6 +52,10 @@ public class EmperorCombatListener implements Listener {
 
     public boolean isEmperor(Entity entity) {
         if (!(entity instanceof LivingEntity)) return false;
+        if (DCCosmetics.getInstance() != null && DCCosmetics.getInstance().getEmperorBossManager() != null
+                && DCCosmetics.getInstance().getEmperorBossManager().isEmperorEntity(entity)) {
+            return true;
+        }
         if (entity.getScoreboardTags().contains("emperor_boss") || entity.getScoreboardTags().contains("frozen_stasis")) {
             return true;
         }
@@ -58,13 +64,6 @@ public class EmperorCombatListener implements Listener {
         if (customName != null) {
             String lower = ChatColor.stripColor(customName).toLowerCase();
             if (lower.contains("emperor") || lower.contains("temporal sovereign")) {
-                return true;
-            }
-        }
-
-        if (entity instanceof Husk) {
-            String world = entity.getWorld().getName().toLowerCase();
-            if (world.contains("lowercity") || world.contains("world")) {
                 return true;
             }
         }
@@ -123,32 +122,52 @@ public class EmperorCombatListener implements Listener {
             castMythicMobSkill(boss, "hellydamaged");
         }
 
-        // 4. Emperor Slayer Damage Multiplier
-        String socketCombat = getCombatSocket(meta);
+        // 4. Emperor Slayer Damage Multiplier (evaluates all Forge-expanded & base Combat sockets)
+        List<String> combatSockets = getCombatSockets(weapon, meta);
         double slayerMultiplier = 1.0;
         String slayerTag = "";
         String slayerColor = "";
 
-        if (socketCombat != null) {
+        for (String socketCombat : combatSockets) {
+            double candidate = 1.0;
+            String tag = "";
+            String color = "";
             if (socketCombat.equalsIgnoreCase("slayer_mythic") || socketCombat.contains("35")) {
-                slayerMultiplier = 1.35;
-                slayerTag = "+35% Sovereign Bane";
-                slayerColor = "<#F59E0B>";
+                candidate = 1.35;
+                tag = "+35% Sovereign Bane";
+                color = "<#F59E0B>";
             } else if (socketCombat.equalsIgnoreCase("slayer_epic") || socketCombat.contains("20")) {
-                slayerMultiplier = 1.20;
-                slayerTag = "+20% Sovereign Bane";
-                slayerColor = "<#A855F7>";
+                candidate = 1.20;
+                tag = "+20% Sovereign Bane";
+                color = "<#A855F7>";
             } else if (socketCombat.equalsIgnoreCase("slayer_rare") || socketCombat.contains("15")) {
-                slayerMultiplier = 1.15;
-                slayerTag = "+15% Sovereign Bane";
-                slayerColor = "<#38BDF8>";
+                candidate = 1.15;
+                tag = "+15% Sovereign Bane";
+                color = "<#38BDF8>";
+            }
+            if (candidate > slayerMultiplier) {
+                slayerMultiplier = candidate;
+                slayerTag = tag;
+                slayerColor = color;
             }
         }
 
-        if (slayerMultiplier > 1.0) {
-            event.setDamage(event.getDamage() * slayerMultiplier);
+        int shardBonusCount = 0;
+        var npcEngine = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getNpcDialogueEngine() : null;
+        if (npcEngine != null && npcEngine.getMemoryShardService() != null) {
+            shardBonusCount = Math.min(8, npcEngine.getMemoryShardService().getUnlockedCount(attacker));
+        }
+        double piercePct = shardBonusCount * 0.5;
+        double memoryPierceMult = 1.0 + (piercePct / 100.0);
+
+        if (slayerMultiplier > 1.0 || memoryPierceMult > 1.0) {
+            event.setDamage(event.getDamage() * slayerMultiplier * memoryPierceMult);
             double disp = Math.round(event.getDamage() * 10.0) / 10.0;
-            attacker.sendActionBar(ColorUtil.colorize("<#EF4444>⚔ &f" + disp + " &8(" + slayerColor + slayerTag + "&8)"));
+            String memLabel = "+" + (piercePct % 1.0 == 0 ? String.valueOf((int) piercePct) : String.format(java.util.Locale.US, "%.1f", piercePct)) + "% Memory";
+            String tagInfo = slayerMultiplier > 1.0
+                    ? (slayerColor + slayerTag + (shardBonusCount > 0 ? " &8+ &#C084FC" + memLabel : ""))
+                    : ("&#C084FC" + memLabel + " Pierce");
+            attacker.sendActionBar(ColorUtil.colorize("<#EF4444>⚔ &f" + disp + " &8(" + tagInfo + "&8)"));
             attacker.playSound(attacker.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 0.8f, 1.4f);
             boss.getWorld().spawnParticle(Particle.CRIT, boss.getLocation().add(0, 1.5, 0), 8, 0.3, 0.3, 0.3, 0.1);
         }
@@ -164,7 +183,7 @@ public class EmperorCombatListener implements Listener {
                 return;
             }
 
-            boolean hasChronoSlip = socketCombat != null && socketCombat.equalsIgnoreCase("chrono_slip");
+            boolean hasChronoSlip = combatSockets.stream().anyMatch(s -> s.equalsIgnoreCase("chrono_slip"));
             if (!hasChronoSlip && meta != null && meta.hasLore()) {
                 for (String l : meta.getLore()) {
                     if (l.contains("ᴄʜʀᴏɴᴏ-ꜱʟɪᴘ") || l.contains("Chrono-Slip")) {
@@ -285,9 +304,11 @@ public class EmperorCombatListener implements Listener {
             return;
         }
 
-        // Consume 1 core
+        // Consume 1 core from whichever hand triggered the interact
         if (item.getAmount() > 1) {
             item.setAmount(item.getAmount() - 1);
+        } else if (event.getHand() == org.bukkit.inventory.EquipmentSlot.OFF_HAND) {
+            player.getInventory().setItemInOffHand(null);
         } else {
             player.getInventory().setItemInMainHand(null);
         }
@@ -323,6 +344,18 @@ public class EmperorCombatListener implements Listener {
                 ticks += 10;
             }
         }.runTaskTimer(DCCosmetics.getInstance(), 0L, 10L);
+    }
+
+    private List<String> getCombatSockets(ItemStack weapon, ItemMeta meta) {
+        if (weapon != null) {
+            List<String> installed = dc.dcessentials.modules.items.util.SocketCapacityHelper.getInstalledScrollIds(
+                    weapon, dc.dcessentials.modules.items.scroll.ScrollType.COMBAT);
+            if (!installed.isEmpty()) {
+                return installed;
+            }
+        }
+        String legacy = getCombatSocket(meta);
+        return legacy != null ? List.of(legacy) : Collections.emptyList();
     }
 
     private String getCombatSocket(ItemMeta meta) {

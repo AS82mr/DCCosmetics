@@ -24,6 +24,11 @@ public class NpcStage {
     private String completionBehavior = "STAY"; // STAY, POOF, WALK
     private org.bukkit.Location stageLocation;
     private String boundWarpAlias;
+    private StageActionType actionType = StageActionType.NONE;
+    private String actionTarget = "none";
+    private int actionCount = 1;
+    private double actionRadius = 24.0;
+    private org.bukkit.Location actionLocation;
 
     public NpcStage(String characterId, int stageNumber, String title, String requires,
                     String objective, String dialogueLine, String completionLine,
@@ -84,4 +89,31 @@ public class NpcStage {
 
     public String getBoundWarpAlias() { return boundWarpAlias; }
     public void setBoundWarpAlias(String boundWarpAlias) { this.boundWarpAlias = boundWarpAlias; }
+
+    public StageActionType getActionType() { return actionType != null ? actionType : StageActionType.NONE; }
+    public void setActionType(StageActionType actionType) { this.actionType = actionType != null ? actionType : StageActionType.NONE; }
+
+    public String getActionTarget() { return actionTarget != null ? actionTarget : "none"; }
+    public void setActionTarget(String actionTarget) { this.actionTarget = (actionTarget != null && !actionTarget.isBlank()) ? actionTarget.trim() : "none"; }
+
+    public int getActionCount() { return Math.max(1, actionCount); }
+    public void setActionCount(int actionCount) { this.actionCount = Math.max(1, actionCount); }
+
+    public double getActionRadius() { return Math.max(0.0, actionRadius); }
+    public void setActionRadius(double actionRadius) { this.actionRadius = Math.max(0.0, actionRadius); }
+
+    public org.bukkit.Location getActionLocation() { return actionLocation; }
+    public void setActionLocation(org.bukkit.Location actionLocation) { this.actionLocation = actionLocation; }
+
+    public boolean hasPhysicalAction() {
+        return getActionType() != StageActionType.NONE;
+    }
+
+    public NpcStage withAction(StageActionType type, String target, int count, double radius) {
+        setActionType(type);
+        setActionTarget(target);
+        setActionCount(count);
+        setActionRadius(radius);
+        return this;
+    }
 }

@@ -74,7 +74,10 @@ public class PetsConfig {
 
     public PetsConfig(JavaPlugin plugin) {
         this.plugin = plugin;
-        this.file = new File(plugin.getDataFolder(), "pets_config.yml");
+        this.file = dc.dcessentials.core.util.PluginPaths.resolveConfigFile(
+                plugin.getDataFolder(),
+                dc.dcessentials.core.util.PluginPaths.DIR_PETS,
+                "pets_config.yml");
         initDefaults();
     }
 

@@ -30,9 +30,13 @@ import java.util.*;
 public class TooltipRenderer {
 
     private static final int TARGET_LINE_LENGTH = 36;
+    public static final int CURRENT_LAYOUT_VERSION = 5;
     public static final NamespacedKey ENCHANT_SIG_KEY = DCCosmetics.getInstance() != null
             ? new NamespacedKey(DCCosmetics.getInstance(), "dce_ench_sig")
             : new NamespacedKey("dcessentials", "dce_ench_sig");
+    public static final NamespacedKey LAYOUT_VERSION_KEY = DCCosmetics.getInstance() != null
+            ? new NamespacedKey(DCCosmetics.getInstance(), "dce_tt_layout")
+            : new NamespacedKey("dcessentials", "dce_tt_layout");
 
     private static String stripAllFormatting(String str) {
         if (str == null) return "";
@@ -53,6 +57,7 @@ public class TooltipRenderer {
             Component displayName,
             List<String> headerLines,
             String skinLine,
+            String shieldIntegrityLine,
             Map<ItemStat, Double> stats,
             boolean hasStats,
             List<String> socketBadges,
@@ -95,6 +100,7 @@ public class TooltipRenderer {
         meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_ENCHANTS);
         meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_ATTRIBUTES);
         meta.getPersistentDataContainer().set(ENCHANT_SIG_KEY, PersistentDataType.STRING, computeEnchantSignature(meta));
+        meta.getPersistentDataContainer().set(LAYOUT_VERSION_KEY, PersistentDataType.INTEGER, CURRENT_LAYOUT_VERSION);
         applyTooltipStyle(meta, model.rarityFormat().getTooltipStyle());
         itemStack.setItemMeta(meta);
     }
@@ -125,8 +131,7 @@ public class TooltipRenderer {
             String cleanName = stripAllFormatting(noTrailingStars).replaceAll("\\s*★+\\s*$", "").trim();
             styledName = ColorUtil.colorize(rarityFormat.getNameColor() + "&l" + cleanName);
         }
-        Component nameComp = LegacyComponentSerializer.legacySection().deserialize(styledName)
-                .decoration(TextDecoration.ITALIC, false);
+        Component nameComp = ColorUtil.toItemComponent(styledName);
 
         // 2. Header Lines
         List<String> headerLines = new ArrayList<>();
@@ -134,25 +139,39 @@ public class TooltipRenderer {
         if (rarityTag.isEmpty() || rarityTag.startsWith(":")) {
             rarityTag = FontImageUtil.getGlyph(rarity.name());
         }
-        String catTag = (dceItem.getCategory() != null && dceItem.getCategory().isVisibleTag())
-                ? FontImageUtil.getGlyph(dceItem.getCategory().name())
+        String eqSlot = dceItem.getEquipmentSlot() != null
+                ? dceItem.getEquipmentSlot().trim().toLowerCase(Locale.ROOT)
                 : "";
+        String catTag;
+        if (eqSlot.equals("amulet") || eqSlot.equals("cloak") || eqSlot.equals("gloves") || eqSlot.equals("keystone")) {
+            catTag = FontImageUtil.getGlyph(eqSlot);
+        } else {
+            catTag = (dceItem.getCategory() != null && dceItem.getCategory().isVisibleTag())
+                    ? FontImageUtil.getGlyph(dceItem.getCategory().name())
+                    : "";
+        }
 
         StringBuilder header = new StringBuilder("&f");
         header.append(rarityTag.isEmpty() ? "&8[" + rarity.getDisplayName() + "&8]" : rarityTag);
         if (!catTag.isEmpty()) {
-            header.append(" ").append(catTag);
+            header.append(" &f").append(catTag);
+        }
+        // Dynamic functional lore tag on Keystones: reflects live Overload / Low / Charged / Parked state
+        if ("keystone".equals(eqSlot) && viewer != null) {
+            var teleMgr = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getTeleportationManager() : null;
+            if (teleMgr != null) {
+                var kp = teleMgr.getProfile(viewer.getUniqueId());
+                String stateKey = dc.dcessentials.modules.teleportation.KeystoneLoreTokens.resolveKeystoneStateTagKey(kp);
+                String stateGlyph = FontImageUtil.getGlyph(stateKey);
+                if (!stateGlyph.isEmpty() && !stateGlyph.startsWith(":")) {
+                    header.append(" &f").append(stateGlyph);
+                }
+            }
         }
         if (dceItem.getStars() > 0) {
             header.append(" &6").append("★".repeat(dceItem.getStars()));
         }
         headerLines.add(ColorUtil.colorize(header.toString()));
-
-        if (!rarityFormat.getHeader().isEmpty()) {
-            for (String hLine : rarityFormat.getHeader()) {
-                headerLines.add(ColorUtil.colorize(hLine));
-            }
-        }
 
         // 3. Cosmetic skin descriptor (if applied)
         PersistentDataContainer pdc = meta.getPersistentDataContainer();
@@ -221,21 +240,31 @@ public class TooltipRenderer {
             }
         }
 
-        // 6. Custom Lore (preserves internal blank spacer lines, strips legacy framing/prose, resolves {mc:...})
+        // 6. Custom Lore (preserves internal blank spacer lines, strips legacy framing/prose, resolves {mc:...} & {shield_dura})
         boolean isScrollCat = (category == ItemCategory.SCROLL || category == ItemCategory.COSMETIC_SCROLL);
-        List<String> validCustomLore = sanitizeCustomLore(dceItem.getCustomLore(), isScrollCat, viewer);
+        List<String> validCustomLore = sanitizeCustomLore(dceItem.getCustomLore(), isScrollCat, viewer, itemStack);
 
         // 7. Sockets & Socketed Scroll Entries
         Set<ScrollType> sockets = dceItem.getAllowedSockets();
         List<String> socketBadges = new ArrayList<>();
         List<SocketedEntry> socketedEntries = new ArrayList<>();
 
-        if (!sockets.isEmpty()) {
-            // A. Combat Socket
-            if (sockets.contains(ScrollType.COMBAT)) {
-                NamespacedKey combatKey = new NamespacedKey(DCCosmetics.getInstance(), "socket_combat");
-                if (pdc.has(combatKey, PersistentDataType.STRING)) {
-                    String scrollId = pdc.get(combatKey, PersistentDataType.STRING);
+        int combatCap = dc.dcessentials.modules.items.util.SocketCapacityHelper.getEffectiveCapacity(
+                dceItem, itemStack, ScrollType.COMBAT);
+        int cosCap = dc.dcessentials.modules.items.util.SocketCapacityHelper.getEffectiveCapacity(
+                dceItem, itemStack, ScrollType.COSMETIC);
+        int ksCap = dc.dcessentials.modules.items.util.SocketCapacityHelper.getEffectiveCapacity(
+                dceItem, itemStack, ScrollType.KEYSTONE);
+        int boonCap = dc.dcessentials.modules.items.util.SocketCapacityHelper.getEffectiveCapacity(
+                dceItem, itemStack, ScrollType.MASTERY);
+
+        // A. Combat Socket(s) (1 base, up to 2 via Forge Infusion)
+        if (combatCap > 0) {
+            List<String> combatIds = dc.dcessentials.modules.items.util.SocketCapacityHelper.getInstalledScrollIds(
+                    itemStack, ScrollType.COMBAT);
+            for (int i = 0; i < combatCap; i++) {
+                if (i < combatIds.size() && !combatIds.get(i).isBlank()) {
+                    String scrollId = combatIds.get(i);
                     var scroll = scrollRegistry != null ? scrollRegistry.getScroll(scrollId) : null;
                     String tier = scroll != null && scroll.getRarity() != null ? normalizeRarity(scroll.getRarity()) : "common";
                     socketBadges.add(formatFilledSocketBadge(FontImageUtil.getGlyph("scroll_combat_" + tier), tier, rarityFormat));
@@ -246,48 +275,50 @@ public class TooltipRenderer {
                     socketBadges.add(formatEmptySocketBadge(FontImageUtil.getGlyph("scroll_combat_empty"), rarityFormat));
                 }
             }
+        }
 
-            // B. Cosmetic Socket
-            if (sockets.contains(ScrollType.COSMETIC)) {
-                if (pdc.has(cosmeticIdKey, PersistentDataType.STRING)) {
-                    String cosmeticId = pdc.get(cosmeticIdKey, PersistentDataType.STRING);
-                    var template = DCCosmetics.getInstance().getTemplateRegistry() != null
-                            ? DCCosmetics.getInstance().getTemplateRegistry().getTemplate(cosmeticId)
-                            : null;
-                    String tier = template != null && template.getRarity() != null ? normalizeRarity(template.getRarity()) : "common";
-                    socketBadges.add(formatFilledSocketBadge(FontImageUtil.getGlyph("scroll_cosmetic_" + tier), tier, rarityFormat));
-                    if (template != null) {
-                        socketedEntries.add(new SocketedEntry("<#D946EF>✦ " + template.getItemName(), "Cosmetic Skin Infusion"));
+        // B. Cosmetic Socket
+        if (cosCap > 0) {
+            if (pdc.has(cosmeticIdKey, PersistentDataType.STRING)) {
+                String cosmeticId = pdc.get(cosmeticIdKey, PersistentDataType.STRING);
+                var template = DCCosmetics.getInstance().getTemplateRegistry() != null
+                        ? DCCosmetics.getInstance().getTemplateRegistry().getTemplate(cosmeticId)
+                        : null;
+                String tier = template != null && template.getRarity() != null ? normalizeRarity(template.getRarity()) : "common";
+                socketBadges.add(formatFilledSocketBadge(FontImageUtil.getGlyph("scroll_cosmetic_" + tier), tier, rarityFormat));
+                if (template != null) {
+                    socketedEntries.add(new SocketedEntry("<#D946EF>✦ " + template.getItemName(), "Cosmetic Skin Infusion"));
+                }
+            } else {
+                socketBadges.add(formatEmptySocketBadge(FontImageUtil.getGlyph("scroll_cosmetic_empty"), rarityFormat));
+            }
+        }
+
+        // C. Keystone Socket(s) (base tier slots + up to 1 Forged Matrix unlock, max 4)
+        if (ksCap > 0) {
+            List<String> ksScrollIds = dc.dcessentials.modules.teleportation.KeystoneDetector.socketedScrolls(itemStack);
+            for (int i = 0; i < ksCap; i++) {
+                if (i < ksScrollIds.size() && !ksScrollIds.get(i).isBlank()) {
+                    String scrollId = ksScrollIds.get(i);
+                    var scroll = scrollRegistry != null ? scrollRegistry.getScroll(scrollId) : null;
+                    String tier = scroll != null && scroll.getRarity() != null ? normalizeRarity(scroll.getRarity()) : "common";
+                    socketBadges.add(formatFilledSocketBadge(FontImageUtil.getGlyph("scroll_keystone_" + tier), tier, rarityFormat));
+                    if (scroll != null) {
+                        socketedEntries.add(new SocketedEntry(scroll.getSocketDisplay(), scroll.getBrief()));
                     }
                 } else {
-                    socketBadges.add(formatEmptySocketBadge(FontImageUtil.getGlyph("scroll_cosmetic_empty"), rarityFormat));
+                    socketBadges.add(formatEmptySocketBadge(FontImageUtil.getGlyph("scroll_keystone_empty"), rarityFormat));
                 }
             }
+        }
 
-            // C. Keystone Socket(s) (1..N badges per socket_slots capacity)
-            if (sockets.contains(ScrollType.KEYSTONE)) {
-                int ksCap = Math.max(1, dceItem.getSocketCapacity(ScrollType.KEYSTONE));
-                List<String> ksScrollIds = dc.dcessentials.modules.teleportation.KeystoneDetector.socketedScrolls(itemStack);
-                for (int i = 0; i < ksCap; i++) {
-                    if (i < ksScrollIds.size() && !ksScrollIds.get(i).isBlank()) {
-                        String scrollId = ksScrollIds.get(i);
-                        var scroll = scrollRegistry != null ? scrollRegistry.getScroll(scrollId) : null;
-                        String tier = scroll != null && scroll.getRarity() != null ? normalizeRarity(scroll.getRarity()) : "common";
-                        socketBadges.add(formatFilledSocketBadge(FontImageUtil.getGlyph("scroll_keystone_" + tier), tier, rarityFormat));
-                        if (scroll != null) {
-                            socketedEntries.add(new SocketedEntry(scroll.getSocketDisplay(), scroll.getBrief()));
-                        }
-                    } else {
-                        socketBadges.add(formatEmptySocketBadge(FontImageUtil.getGlyph("scroll_keystone_empty"), rarityFormat));
-                    }
-                }
-            }
-
-            // D. Mastery Socket
-            if (sockets.contains(ScrollType.MASTERY)) {
-                NamespacedKey masteryKey = new NamespacedKey(DCCosmetics.getInstance(), "socket_mastery");
-                if (pdc.has(masteryKey, PersistentDataType.STRING)) {
-                    String scrollId = pdc.get(masteryKey, PersistentDataType.STRING);
+        // D. Skill Boon Socket(s) (1 base, up to 2 via Forge Infusion)
+        if (boonCap > 0) {
+            List<String> boonIds = dc.dcessentials.modules.items.util.SocketCapacityHelper.getInstalledScrollIds(
+                    itemStack, ScrollType.MASTERY);
+            for (int i = 0; i < boonCap; i++) {
+                if (i < boonIds.size() && !boonIds.get(i).isBlank()) {
+                    String scrollId = boonIds.get(i);
                     var scroll = scrollRegistry != null ? scrollRegistry.getScroll(scrollId) : null;
                     String tier = scroll != null && scroll.getRarity() != null ? normalizeRarity(scroll.getRarity()) : "common";
                     socketBadges.add(formatFilledSocketBadge(FontImageUtil.getGlyph("scroll_mastery_" + tier), tier, rarityFormat));
@@ -300,6 +331,10 @@ public class TooltipRenderer {
             }
         }
 
+        String shieldIntegrityLine = "guild_aegis_shield".equalsIgnoreCase(dceItem.getId())
+                ? buildShieldIntegrityLine(itemStack)
+                : null;
+
         return new TooltipModel(
                 dceItem,
                 rarity,
@@ -307,6 +342,7 @@ public class TooltipRenderer {
                 nameComp,
                 headerLines,
                 skinLine,
+                shieldIntegrityLine,
                 stats,
                 hasStats,
                 socketBadges,
@@ -319,15 +355,20 @@ public class TooltipRenderer {
     public static List<Component> render(TooltipModel model, TooltipMode mode) {
         if (model == null) return Collections.emptyList();
         boolean expanded = mode == TooltipMode.EXPANDED;
-        List<String> lore = new ArrayList<>(model.headerLines());
+        List<String> body = new ArrayList<>();
 
         if (model.skinLine() != null) {
-            lore.add("");
-            lore.add(model.skinLine());
+            body.add("");
+            body.add(model.skinLine());
+        }
+
+        if (model.shieldIntegrityLine() != null) {
+            body.add("");
+            body.add(ColorUtil.colorize(model.shieldIntegrityLine()));
         }
 
         if (model.hasStats()) {
-            lore.add("");
+            body.add("");
             for (ItemStat stat : ItemStat.values()) {
                 double val = model.stats().getOrDefault(stat, 0.0);
                 if (val <= 0.0) continue;
@@ -335,9 +376,9 @@ public class TooltipRenderer {
                 String statLabel = stat.getColor() + stat.getIcon() + " " + stat.getDisplayName();
                 String valStr = formatStatValue(stat, val);
                 String dotRow = createDotLeader(statLabel, valStr, stat.getColor());
-                lore.add(ColorUtil.colorize(dotRow));
+                body.add(ColorUtil.colorize(dotRow));
                 if (expanded && stat.getBrief() != null && !stat.getBrief().isEmpty()) {
-                    lore.add(ColorUtil.colorize("  &8└ &7" + stat.getBrief()));
+                    body.add(ColorUtil.colorize("  &8└ &7" + stat.getBrief()));
                 }
             }
         }
@@ -346,23 +387,23 @@ public class TooltipRenderer {
         var itemPerks = model.dceItem().getPerks();
         var setBonus = model.dceItem().getSetBonus();
         if ((itemPerks != null && !itemPerks.isEmpty()) || setBonus != null) {
-            lore.add("");
+            body.add("");
             if (itemPerks != null) {
                 for (var perk : itemPerks) {
-                    lore.add(ColorUtil.colorize("&#10B981✦ &l" + perk.name()));
+                    body.add(ColorUtil.colorize("&#10B981✦ &l" + perk.name()));
                     if (perk.description() != null && !perk.description().isEmpty()) {
-                        lore.add(ColorUtil.colorize("  &8└ &7" + perk.description()));
+                        body.add(ColorUtil.colorize("  &8└ &7" + perk.description()));
                     }
                 }
             }
             if (setBonus != null && setBonus.perks() != null && !setBonus.perks().isEmpty()) {
                 int req = setBonus.requiredPieces();
-                lore.add(ColorUtil.colorize("&#F59E0B✦ Full Set Bonus (" + req + "/" + req + "): &f" + setBonus.setName()));
+                body.add(ColorUtil.colorize("&#F59E0B✦ Full Set Bonus (" + req + "/" + req + "): &f" + setBonus.setName()));
                 for (var perk : setBonus.perks()) {
                     if (perk.description() != null && !perk.description().isEmpty()) {
-                        lore.add(ColorUtil.colorize("  &8└ &7" + perk.description()));
+                        body.add(ColorUtil.colorize("  &8└ &7" + perk.description()));
                     } else {
-                        lore.add(ColorUtil.colorize("  &8└ &7" + perk.name()));
+                        body.add(ColorUtil.colorize("  &8└ &7" + perk.name()));
                     }
                 }
             }
@@ -373,14 +414,14 @@ public class TooltipRenderer {
         List<String> validCustomLore = model.customLoreLines();
 
         if (!socketBadges.isEmpty()) {
-            addSpacerIfNeeded(lore);
-
-            StringBuilder row = new StringBuilder("§8§m=§r ");
-            for (int i = 0; i < socketBadges.size(); i++) {
-                if (i > 0) row.append(" ");
-                row.append(socketBadges.get(i));
+            if (body.isEmpty() || !body.get(body.size() - 1).trim().isEmpty()) {
+                body.add("");
             }
-            lore.add(ColorUtil.colorize(row.toString()));
+            StringBuilder row = new StringBuilder();
+            for (String badge : socketBadges) {
+                row.append(badge);
+            }
+            body.add(ColorUtil.colorize(row.toString()));
 
             if (expanded && !model.socketedEntries().isEmpty()) {
                 for (SocketedEntry entry : model.socketedEntries()) {
@@ -388,16 +429,16 @@ public class TooltipRenderer {
                     String brief = entry.brief();
                     if (brief != null && !brief.isBlank()
                             && !stripAllFormatting(disp).equalsIgnoreCase(stripAllFormatting(brief))) {
-                        lore.add(ColorUtil.colorize("  &8• " + disp + " &8| &7" + brief));
+                        body.add(ColorUtil.colorize("  &8• " + disp + " &8| &7" + brief));
                     } else {
-                        lore.add(ColorUtil.colorize("  &8• " + disp));
+                        body.add(ColorUtil.colorize("  &8• " + disp));
                     }
                 }
             }
         }
 
         if (!enchantTags.isEmpty()) {
-            addSpacerIfNeeded(lore);
+            addSpacerIfNeeded(body);
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < enchantTags.size(); i++) {
                 if (sb.length() > 0) sb.append("&7, ");
@@ -408,25 +449,70 @@ public class TooltipRenderer {
                     if (endOfRow && !lastOverall) {
                         sb.append("&7,");
                     }
-                    lore.add(ColorUtil.colorize(sb.toString()));
+                    body.add(ColorUtil.colorize(sb.toString()));
                     sb.setLength(0);
                 }
             }
         }
 
         if (!validCustomLore.isEmpty()) {
-            addSpacerIfNeeded(lore);
-            lore.addAll(validCustomLore);
+            addSpacerIfNeeded(body);
+            body.addAll(validCustomLore);
         }
 
-        if (!model.rarityFormat().getFooter().isEmpty()) {
-            addSpacerIfNeeded(lore);
-            for (String fLine : model.rarityFormat().getFooter()) {
-                lore.add(ColorUtil.colorize(fLine));
-            }
-        }
+        int sideSegments = resolveDividerSideSegments(model.rarityFormat(), model.dceItem().getDisplayName(), body, socketBadges.size());
+        String fontDivider = ColorUtil.colorize(model.rarityFormat().buildFontDivider(sideSegments));
+
+        List<String> lore = new ArrayList<>(model.headerLines());
+        appendConfiguredDividerLines(lore, model.rarityFormat().getHeader(), fontDivider);
+        lore.addAll(body);
+        addSpacerIfNeeded(lore);
+        appendConfiguredDividerLines(lore, model.rarityFormat().getFooter(), fontDivider);
 
         return toComponentLore(lore);
+    }
+
+    private static void appendConfiguredDividerLines(List<String> target, List<String> configured, String fontDivider) {
+        if (configured == null || configured.isEmpty()) {
+            target.add(fontDivider);
+            return;
+        }
+        for (String line : configured) {
+            if (line == null || line.trim().equalsIgnoreCase(":font_divider:") || line.contains("&l&n&m_")) {
+                target.add(fontDivider);
+            } else {
+                target.add(ColorUtil.colorize(line));
+            }
+        }
+    }
+
+    private static int resolveDividerSideSegments(RarityConfigManager.RarityFormat fmt, String rawTitle, List<String> body, int socketCount) {
+        if (!fmt.isDividerAutoWidth()) {
+            return fmt.getDividerSegments();
+        }
+        double maxWidthPx = 0.0;
+        if (rawTitle != null && !rawTitle.isBlank()) {
+            maxWidthPx = Math.max(maxWidthPx, stripAllFormatting(rawTitle).length() * 6.0);
+        }
+        if (socketCount > 0) {
+            maxWidthPx = Math.max(maxWidthPx, socketCount * 26.0);
+        }
+        if (body != null) {
+            for (String line : body) {
+                if (line == null || line.isBlank()) continue;
+                String stripped = stripAllFormatting(line);
+                if (stripped.isEmpty()) continue;
+                int visibleAscii = 0;
+                for (int i = 0; i < stripped.length(); i++) {
+                    char c = stripped.charAt(i);
+                    if (c < '\uE000' || c > '\uF8FF') {
+                        visibleAscii++;
+                    }
+                }
+                maxWidthPx = Math.max(maxWidthPx, visibleAscii * 5.2);
+            }
+        }
+        return Math.max(fmt.getDividerSegments(), Math.min(14, (int) Math.round((maxWidthPx - 21.0) / 16.0)));
     }
 
     private static void addSpacerIfNeeded(List<String> lore) {
@@ -439,24 +525,26 @@ public class TooltipRenderer {
         List<Component> componentLore = new ArrayList<>(lore.size());
         for (String line : lore) {
             if (line == null || line.trim().isEmpty()) {
-                componentLore.add(Component.text(" "));
+                componentLore.add(Component.text(" ").decoration(TextDecoration.ITALIC, false));
                 continue;
             }
-            String resolved = FontImageUtil.replaceFontImages(line);
-            Component comp = LegacyComponentSerializer.legacySection().deserialize(resolved)
-                    .decoration(TextDecoration.ITALIC, false);
-            componentLore.add(comp);
+            componentLore.add(ColorUtil.toItemComponent(line));
         }
         return componentLore;
     }
 
     private static List<String> sanitizeCustomLore(List<String> rawLines, boolean isScroll, Player viewer) {
+        return sanitizeCustomLore(rawLines, isScroll, viewer, null);
+    }
+
+    private static List<String> sanitizeCustomLore(List<String> rawLines, boolean isScroll, Player viewer, ItemStack stack) {
         List<String> out = new ArrayList<>();
         if (rawLines == null || rawLines.isEmpty()) return out;
 
         for (String raw : rawLines) {
             if (raw == null) continue;
-            String resolvedMc = KeystoneLoreTokens.resolveMcTokens(raw, viewer);
+            String withShield = resolveShieldDuraToken(raw, stack);
+            String resolvedMc = KeystoneLoreTokens.resolveMcTokens(withShield, viewer);
             String plain = stripAllFormatting(resolvedMc).toLowerCase(Locale.ROOT);
 
             if (plain.isEmpty()) {
@@ -497,15 +585,51 @@ public class TooltipRenderer {
         return out;
     }
 
+    private static String buildShieldIntegrityLine(ItemStack stack) {
+        int max = dc.dcessentials.modules.guilds.model.BastionHardwareType.AEGIS_SHIELD_MAX_DURABILITY;
+        int cur = max;
+        if (stack != null && stack.hasItemMeta()) {
+            Integer stored = stack.getItemMeta().getPersistentDataContainer().get(
+                    dc.dcessentials.modules.guilds.service.BastionManager.AEGIS_SHIELD_DURA_KEY,
+                    PersistentDataType.INTEGER);
+            if (stored != null) {
+                cur = Math.max(0, Math.min(max, stored));
+            }
+        }
+        double ratio = max > 0 ? (double) cur / max : 0.0;
+        String bar = FontImageUtil.buildSegmentedBar("prog_bar", ratio, 8);
+        String col = cur <= 0 ? "&#EF4444" : (ratio < 0.35 ? "&#F59E0B" : "&#38BDF8");
+        return "&7Integrity: " + bar + " " + col + cur + "&7/&f" + max + " ✦";
+    }
+
+    private static String resolveShieldDuraToken(String line, ItemStack stack) {
+        if (line == null || !line.contains("{shield_dura}")) return line;
+        return line.replace("{shield_dura}", buildShieldIntegrityLine(stack));
+    }
+
+    private static String formatHexSocketBadge(String icon, String frameKey, String fallbackColor, String innerTint) {
+        String frame = FontImageUtil.rawTag(frameKey);
+        if (frame.isEmpty()) {
+            return fallbackColor + "[" + innerTint + icon + "&r" + fallbackColor + "]";
+        }
+        // Stylized SDF Regular Hex Frame (44x52 @ 26px -> 22.0px wide + 1 = 23 adv)
+        // Centered 14x14 Socket Icon nudged +1px right & -1px y_position -> -18px shift, +7px trailing spacer
+        return "&r&f" + frame
+                + FontImageUtil.pixelShift(-18)
+                + innerTint + icon + "&r"
+                + FontImageUtil.pixelShift(7);
+    }
+
     private static String formatFilledSocketBadge(String icon, String tier, RarityConfigManager.RarityFormat itemFormat) {
-        ItemRarity scrollRarity = ItemRarity.fromString(normalizeRarity(tier));
-        String color = RarityConfigManager.getFormat(scrollRarity).getBracketColor();
-        return color + itemFormat.getBracketLeft() + "&f" + icon + "&r" + color + itemFormat.getBracketRight();
+        String norm = normalizeRarity(tier);
+        ItemRarity scrollRarity = ItemRarity.fromString(norm);
+        String fallbackColor = RarityConfigManager.getFormat(scrollRarity).getBracketColor();
+        return formatHexSocketBadge(icon, "socket_hex_" + norm, fallbackColor, "&f");
     }
 
     private static String formatEmptySocketBadge(String icon, RarityConfigManager.RarityFormat itemFormat) {
-        String color = itemFormat.getEmptyBracketColor();
-        return color + itemFormat.getBracketLeft() + "&f" + icon + "&r" + color + itemFormat.getBracketRight();
+        String fallbackColor = itemFormat.getEmptyBracketColor();
+        return formatHexSocketBadge(icon, "socket_hex_empty", fallbackColor, "&#8E8EA0");
     }
 
     private static String createDotLeader(String left, String right, String valColor) {
@@ -586,6 +710,12 @@ public class TooltipRenderer {
         return String.join(",", parts);
     }
 
+    public static boolean hasMatchingLayoutVersion(ItemMeta meta) {
+        if (meta == null) return true;
+        Integer stored = meta.getPersistentDataContainer().get(LAYOUT_VERSION_KEY, PersistentDataType.INTEGER);
+        return stored != null && stored == CURRENT_LAYOUT_VERSION;
+    }
+
     public static boolean hasMatchingEnchantSignature(ItemMeta meta) {
         if (meta == null) return true;
         String actual = computeEnchantSignature(meta);
@@ -633,11 +763,14 @@ public class TooltipRenderer {
         // 1. Display Name (scroll names always match their rarity color, no duplicate stars)
         String cleanName = stripAllFormatting(displayName).replaceAll("\\s*★+\\s*$", "").trim();
         String styledName = ColorUtil.colorize(format.getNameColor() + "&l" + cleanName);
-        Component nameComp = LegacyComponentSerializer.legacySection().deserialize(styledName)
-                .decoration(TextDecoration.ITALIC, false);
+        Component nameComp = ColorUtil.toItemComponent(styledName);
         meta.displayName(nameComp);
 
-        // 2. Build Unified Option A Scroll Frame (top glyph + 1 gradient header, sanitized body, 1 gradient footer)
+        // 2. Build Unified Scroll Frame (top glyph + custom font divider, sanitized body, footer divider)
+        List<String> validLore = sanitizeCustomLore(customLore, true, null);
+        int sideSegs = resolveDividerSideSegments(format, cleanName, validLore, 0);
+        String fontDivider = ColorUtil.colorize(format.buildFontDivider(sideSegs));
+
         List<String> lore = new ArrayList<>();
         String rarityTag = FontImageUtil.getGlyph(format.getTag());
         if (rarityTag.isEmpty() || rarityTag.startsWith(":")) {
@@ -645,24 +778,15 @@ public class TooltipRenderer {
         }
         String header = "&f" + (rarityTag.isEmpty() ? "&8[" + rarity.getDisplayName() + "&8]" : rarityTag);
         lore.add(ColorUtil.colorize(header));
-        if (!format.getHeader().isEmpty()) {
-            for (String hLine : format.getHeader()) {
-                lore.add(ColorUtil.colorize(hLine));
-            }
-        }
+        appendConfiguredDividerLines(lore, format.getHeader(), fontDivider);
 
-        List<String> validLore = sanitizeCustomLore(customLore, true, null);
         if (!validLore.isEmpty()) {
             addSpacerIfNeeded(lore);
             lore.addAll(validLore);
         }
 
-        if (!format.getFooter().isEmpty()) {
-            addSpacerIfNeeded(lore);
-            for (String fLine : format.getFooter()) {
-                lore.add(ColorUtil.colorize(fLine));
-            }
-        }
+        addSpacerIfNeeded(lore);
+        appendConfiguredDividerLines(lore, format.getFooter(), fontDivider);
 
         meta.lore(toComponentLore(lore));
 
@@ -674,6 +798,7 @@ public class TooltipRenderer {
         meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_ATTRIBUTES);
         meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_ADDITIONAL_TOOLTIP);
         meta.setEnchantmentGlintOverride(true);
+        meta.getPersistentDataContainer().set(LAYOUT_VERSION_KEY, PersistentDataType.INTEGER, CURRENT_LAYOUT_VERSION);
 
         // Modern 1.21 Tooltip Style Component
         applyTooltipStyle(meta, format.getTooltipStyle());

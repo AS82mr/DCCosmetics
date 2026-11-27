@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.logging.Logger;
 
@@ -24,6 +25,7 @@ public class DatabaseManager {
     private final Logger log = DCCosmetics.getInstance().getLogger();
     private Connection connection;
     private boolean useMySQL = false;
+    private File sqliteFile;
     private String host, port, database, username, password;
     private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "DCEssentials-DB-Worker");
@@ -72,38 +74,68 @@ public class DatabaseManager {
             }
         }
 
+        resolveSqliteFile();
         connect();
         createTables();
+        if (useMySQL) {
+            migrateSqliteToMySqlIfNeeded();
+        }
+    }
+
+    public boolean isMySQL() {
+        return useMySQL;
+    }
+
+    private String ddlSuffix() {
+        return useMySQL ? " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4" : "";
+    }
+
+    private void resolveSqliteFile() {
+        File dataFolder = DCCosmetics.getInstance().getDataFolder();
+        String relPath = DCCosmetics.getInstance().getConfig().getString("database.sqlite.file", "data/database.db");
+        if (relPath == null || relPath.isBlank()) {
+            relPath = "data/database.db";
+        }
+        File dbFile = new File(dataFolder, relPath);
+        if (dbFile.getParentFile() != null && !dbFile.getParentFile().exists()) {
+            dbFile.getParentFile().mkdirs();
+        }
+
+        // Seamless migration from legacy root data.db if present
+        File legacyDb = new File(dataFolder, "data.db");
+        if (legacyDb.exists() && !dbFile.exists()) {
+            legacyDb.renameTo(dbFile);
+        }
+        if (!dbFile.exists() && legacyDb.exists()) {
+            dbFile = legacyDb;
+        }
+        // Remove empty 0-byte root database.db stub if present
+        File rootStub = new File(dataFolder, "database.db");
+        if (!dbFile.equals(rootStub) && rootStub.exists() && rootStub.length() == 0L) {
+            rootStub.delete();
+        }
+        this.sqliteFile = dbFile;
     }
 
     private void connect() {
         try {
             if (useMySQL) {
-                String url = "jdbc:mysql://" + host + ":" + port + "/" + database + "?useSSL=false&autoReconnect=true";
+                String url = "jdbc:mysql://" + host + ":" + port + "/" + database
+                        + "?useSSL=false&allowPublicKeyRetrieval=true&autoReconnect=true&useUnicode=true&characterEncoding=utf8";
                 connection = DriverManager.getConnection(url, username, password);
                 log.info("[Database] Connected successfully to MySQL database: " + database);
             } else {
-                File dataDir = new File(DCCosmetics.getInstance().getDataFolder(), "data");
-                if (!dataDir.exists()) dataDir.mkdirs();
-                File dbFile = new File(dataDir, "database.db");
-
-                // Seamless migration from legacy root data.db if present
-                File legacyDb = new File(DCCosmetics.getInstance().getDataFolder(), "data.db");
-                if (legacyDb.exists() && !dbFile.exists()) {
-                    legacyDb.renameTo(dbFile);
+                if (sqliteFile == null) {
+                    resolveSqliteFile();
                 }
-                if (!dbFile.exists() && legacyDb.exists()) {
-                    dbFile = legacyDb;
-                }
-
-                String url = "jdbc:sqlite:" + dbFile.getAbsolutePath();
+                String url = "jdbc:sqlite:" + sqliteFile.getAbsolutePath();
                 connection = DriverManager.getConnection(url);
                 try (Statement pragma = connection.createStatement()) {
                     pragma.execute("PRAGMA journal_mode=WAL;");
                     pragma.execute("PRAGMA synchronous=NORMAL;");
                     pragma.execute("PRAGMA busy_timeout=5000;");
                 } catch (SQLException ignored) {}
-                log.info("[Database] Connected successfully to local SQLite storage (" + dbFile.getName() + ", WAL mode).");
+                log.info("[Database] Connected successfully to local SQLite storage (" + sqliteFile.getName() + ", WAL mode).");
             }
         } catch (SQLException e) {
             log.severe("[Database] Connection failed: " + e.getMessage());
@@ -111,7 +143,20 @@ public class DatabaseManager {
     }
 
     public synchronized Connection getConnection() throws SQLException {
-        if (connection == null || connection.isClosed()) {
+        boolean needsReconnect = (connection == null || connection.isClosed());
+        if (!needsReconnect && useMySQL) {
+            try {
+                if (!connection.isValid(2)) {
+                    needsReconnect = true;
+                }
+            } catch (SQLException e) {
+                needsReconnect = true;
+            }
+        }
+        if (needsReconnect) {
+            if (connection != null) {
+                try { connection.close(); } catch (SQLException ignored) {}
+            }
             connect();
         }
         return connection;
@@ -202,7 +247,147 @@ public class DatabaseManager {
                     "n INT, " +
                     "PRIMARY KEY(uuid, hour_bucket))");
 
-            log.info("[Database] All core tables (schema v2) verified and ready.");
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_clearance_player (" +
+                    "uuid VARCHAR(36) PRIMARY KEY, " +
+                    "total_dc_xp INT NOT NULL DEFAULT 0, " +
+                    "clearance_level INT NOT NULL DEFAULT 1, " +
+                    "highest_rewarded_level INT NOT NULL DEFAULT 1, " +
+                    "updated_at BIGINT NOT NULL DEFAULT 0)");
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_progression_feats (" +
+                    "uuid VARCHAR(36), " +
+                    "feat_key VARCHAR(96), " +
+                    "best_value INT NOT NULL DEFAULT 0, " +
+                    "xp_granted INT NOT NULL DEFAULT 0, " +
+                    "PRIMARY KEY(uuid, feat_key))");
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_forge_player (" +
+                    "uuid VARCHAR(36) PRIMARY KEY, " +
+                    "unlocked_bays INT NOT NULL DEFAULT 3, " +
+                    "total_forged INT NOT NULL DEFAULT 0, " +
+                    "updated_at BIGINT NOT NULL DEFAULT 0)");
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_forge_slots (" +
+                    "uuid VARCHAR(36) NOT NULL, " +
+                    "bay_index INT NOT NULL, " +
+                    "recipe_id VARCHAR(64), " +
+                    "status VARCHAR(16) NOT NULL DEFAULT 'IDLE', " +
+                    "started_at BIGINT NOT NULL DEFAULT 0, " +
+                    "ends_at BIGINT NOT NULL DEFAULT 0, " +
+                    "total_duration_ms BIGINT NOT NULL DEFAULT 0, " +
+                    "fuel_boost_ms BIGINT NOT NULL DEFAULT 0, " +
+                    "input_item_b64 TEXT, " +
+                    "PRIMARY KEY(uuid, bay_index))");
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_bastions (" +
+                    "id VARCHAR(64) PRIMARY KEY, " +
+                    "guild_id VARCHAR(64) NOT NULL, " +
+                    "guild_name VARCHAR(64), " +
+                    "claim_id BIGINT NOT NULL DEFAULT -1, " +
+                    "world VARCHAR(64), " +
+                    "min_x INT, max_x INT, min_z INT, max_z INT, " +
+                    "core_x INT, core_y INT, core_z INT, " +
+                    "core_level INT NOT NULL DEFAULT 1, " +
+                    "core_hp DOUBLE NOT NULL DEFAULT 1500, " +
+                    "rebuild_until BIGINT NOT NULL DEFAULT 0, " +
+                    "conquer_cooldown_until BIGINT NOT NULL DEFAULT 0, " +
+                    "dominion_until BIGINT NOT NULL DEFAULT 0, " +
+                    "test_bastion INT NOT NULL DEFAULT 0, " +
+                    "created_at BIGINT NOT NULL DEFAULT 0)");
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_bastion_nodes (" +
+                    "node_id VARCHAR(36) PRIMARY KEY, " +
+                    "bastion_id VARCHAR(64) NOT NULL, " +
+                    "node_type VARCHAR(32) NOT NULL, " +
+                    "world VARCHAR(64), " +
+                    "x INT, y INT, z INT, " +
+                    "hp DOUBLE, max_hp DOUBLE, " +
+                    "powered INT NOT NULL DEFAULT 0, " +
+                    "stored_coins DOUBLE NOT NULL DEFAULT 0, " +
+                    "stored_micro INT NOT NULL DEFAULT 0, " +
+                    "stored_embers INT NOT NULL DEFAULT 0)");
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_frontier_leases (" +
+                    "claim_id BIGINT PRIMARY KEY, " +
+                    "owner_uuid VARCHAR(36), " +
+                    "world VARCHAR(64), " +
+                    "first_seen_at BIGINT NOT NULL DEFAULT 0, " +
+                    "last_warn_at BIGINT NOT NULL DEFAULT 0)" + ddlSuffix());
+
+            // 8. Unified Events, Guild Progression & Casino Room-Service Tables (v3)
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_casino_vip_players (" +
+                    "uuid VARCHAR(36) PRIMARY KEY, " +
+                    "honorific VARCHAR(32) NOT NULL DEFAULT 'sir', " +
+                    "aura VARCHAR(32) NOT NULL DEFAULT 'gold', " +
+                    "lounge_speed INT NOT NULL DEFAULT 1, " +
+                    "last_elixir BIGINT NOT NULL DEFAULT 0, " +
+                    "butler_staff_id VARCHAR(64) DEFAULT '', " +
+                    "club_staff_id VARCHAR(64) DEFAULT '', " +
+                    "club_nickname VARCHAR(32) NOT NULL DEFAULT 'babe', " +
+                    "club_aura VARCHAR(32) NOT NULL DEFAULT 'neon_rose', " +
+                    "club_speed INT NOT NULL DEFAULT 1, " +
+                    "last_club_shot BIGINT NOT NULL DEFAULT 0, " +
+                    "updated_at BIGINT NOT NULL DEFAULT 0)" + ddlSuffix());
+            ensureColumn("dce_casino_vip_players", "butler_staff_id",
+                    "ALTER TABLE dce_casino_vip_players ADD COLUMN butler_staff_id VARCHAR(64) DEFAULT ''");
+            ensureColumn("dce_casino_vip_players", "club_staff_id",
+                    "ALTER TABLE dce_casino_vip_players ADD COLUMN club_staff_id VARCHAR(64) DEFAULT ''");
+            ensureColumn("dce_casino_vip_players", "club_nickname",
+                    "ALTER TABLE dce_casino_vip_players ADD COLUMN club_nickname VARCHAR(32) NOT NULL DEFAULT 'babe'");
+            ensureColumn("dce_casino_vip_players", "club_aura",
+                    "ALTER TABLE dce_casino_vip_players ADD COLUMN club_aura VARCHAR(32) NOT NULL DEFAULT 'neon_rose'");
+            ensureColumn("dce_casino_vip_players", "club_speed",
+                    "ALTER TABLE dce_casino_vip_players ADD COLUMN club_speed INT NOT NULL DEFAULT 1");
+            ensureColumn("dce_casino_vip_players", "last_club_shot",
+                    "ALTER TABLE dce_casino_vip_players ADD COLUMN last_club_shot BIGINT NOT NULL DEFAULT 0");
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_guild_progression (" +
+                    "guild_id VARCHAR(64) PRIMARY KEY, " +
+                    "xp BIGINT NOT NULL DEFAULT 0, " +
+                    "updated_at BIGINT NOT NULL DEFAULT 0)" + ddlSuffix());
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_casino_butler_orders (" +
+                    "order_uuid VARCHAR(36) PRIMARY KEY, " +
+                    "player_uuid VARCHAR(36) NOT NULL, " +
+                    "player_name VARCHAR(64), " +
+                    "section VARCHAR(16) NOT NULL DEFAULT 'STANDARD', " +
+                    "station_id VARCHAR(64), " +
+                    "item_id VARCHAR(64) NOT NULL, " +
+                    "item_name VARCHAR(128), " +
+                    "quantity INT NOT NULL DEFAULT 1, " +
+                    "total_cost DOUBLE NOT NULL DEFAULT 0, " +
+                    "ordered_at BIGINT NOT NULL DEFAULT 0)" + ddlSuffix());
+            try {
+                s.executeUpdate("CREATE INDEX idx_dce_butler_player ON dce_casino_butler_orders(player_uuid)");
+            } catch (SQLException ignored) {}
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_casino_dancer_tips (" +
+                    "uuid VARCHAR(36) PRIMARY KEY, " +
+                    "player_name VARCHAR(64), " +
+                    "total_tipped DOUBLE NOT NULL DEFAULT 0, " +
+                    "tip_count INT NOT NULL DEFAULT 0, " +
+                    "largest_tip DOUBLE NOT NULL DEFAULT 0, " +
+                    "last_pole_id VARCHAR(64), " +
+                    "updated_at BIGINT NOT NULL DEFAULT 0)" + ddlSuffix());
+            try {
+                s.executeUpdate("CREATE INDEX idx_dce_dancer_tips_total ON dce_casino_dancer_tips(total_tipped)");
+            } catch (SQLException ignored) {}
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_casino_dancer_pole_tips (" +
+                    "pole_id VARCHAR(64) NOT NULL, " +
+                    "player_uuid VARCHAR(36) NOT NULL, " +
+                    "player_name VARCHAR(64), " +
+                    "total_tipped DOUBLE NOT NULL DEFAULT 0, " +
+                    "tip_count INT NOT NULL DEFAULT 0, " +
+                    "largest_tip DOUBLE NOT NULL DEFAULT 0, " +
+                    "updated_at BIGINT NOT NULL DEFAULT 0, " +
+                    "PRIMARY KEY(pole_id, player_uuid))" + ddlSuffix());
+            try {
+                s.executeUpdate("CREATE INDEX idx_dce_dancer_pole_total ON dce_casino_dancer_pole_tips(pole_id, total_tipped)");
+            } catch (SQLException ignored) {}
+
+            s.executeUpdate("REPLACE INTO dce_meta (k, v) VALUES ('schema_version', '3')");
+            log.info("[Database] All core tables (schema v3) verified and ready.");
         } catch (SQLException e) {
             log.warning("[Database] Error creating database tables: " + e.getMessage());
         }
@@ -513,6 +698,827 @@ public class DatabaseManager {
                 }
             }
         });
+    }
+
+    // =========================================================================
+    // UNIFIED CLEARANCE LEVEL & HIGH-WATERMARK PROGRESSION FEATS
+    // =========================================================================
+
+    public void loadClearancePlayer(UUID uuid, BiConsumer<int[], Map<String, int[]>> callback) {
+        if (uuid == null) return;
+        executeAsync(() -> {
+            int[] base = new int[]{0, 1, 1};
+            Map<String, int[]> feats = new HashMap<>();
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "SELECT total_dc_xp, clearance_level, highest_rewarded_level FROM dce_clearance_player WHERE uuid = ?")) {
+                    ps.setString(1, uuid.toString());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            base[0] = Math.max(0, rs.getInt("total_dc_xp"));
+                            base[1] = Math.max(1, rs.getInt("clearance_level"));
+                            base[2] = Math.max(1, rs.getInt("highest_rewarded_level"));
+                        }
+                    }
+                } catch (SQLException e) {
+                    log.warning("[Database] Error loading dce_clearance_player: " + e.getMessage());
+                }
+                try (PreparedStatement ps2 = getConnection().prepareStatement(
+                        "SELECT feat_key, best_value, xp_granted FROM dce_progression_feats WHERE uuid = ?")) {
+                    ps2.setString(1, uuid.toString());
+                    try (ResultSet rs2 = ps2.executeQuery()) {
+                        while (rs2.next()) {
+                            String key = rs2.getString("feat_key");
+                            if (key != null && !key.isBlank()) {
+                                feats.put(key, new int[]{rs2.getInt("best_value"), rs2.getInt("xp_granted")});
+                            }
+                        }
+                    }
+                } catch (SQLException e) {
+                    log.warning("[Database] Error loading dce_progression_feats: " + e.getMessage());
+                }
+            }
+            if (callback != null) {
+                if (DCCosmetics.getInstance().isEnabled() && !Bukkit.isPrimaryThread()) {
+                    Bukkit.getScheduler().runTask(DCCosmetics.getInstance(), () -> callback.accept(base, feats));
+                } else {
+                    callback.accept(base, feats);
+                }
+            }
+        });
+    }
+
+    public void saveClearancePlayer(UUID uuid, int totalDcXp, int clearanceLevel, int highestRewardedLevel) {
+        if (uuid == null) return;
+        executeAsync(() -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_clearance_player (uuid, total_dc_xp, clearance_level, highest_rewarded_level, updated_at) VALUES (?, ?, ?, ?, ?)")) {
+                    ps.setString(1, uuid.toString());
+                    ps.setInt(2, Math.max(0, totalDcXp));
+                    ps.setInt(3, Math.max(1, clearanceLevel));
+                    ps.setInt(4, Math.max(1, highestRewardedLevel));
+                    ps.setLong(5, System.currentTimeMillis());
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_clearance_player: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    public void saveProgressionFeat(UUID uuid, String featKey, int bestValue, int xpGranted) {
+        if (uuid == null || featKey == null) return;
+        executeAsync(() -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_progression_feats (uuid, feat_key, best_value, xp_granted) VALUES (?, ?, ?, ?)")) {
+                    ps.setString(1, uuid.toString());
+                    ps.setString(2, featKey);
+                    ps.setInt(3, bestValue);
+                    ps.setInt(4, xpGranted);
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_progression_feats: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    // =========================================================================
+    // NATIVE DCE FORGE PERSISTENCE (dce_forge_player & dce_forge_slots)
+    // =========================================================================
+
+    public void loadForgeProfile(dc.dcessentials.modules.forge.PlayerForgeProfile profile, Runnable onCompleteMainThread) {
+        if (profile == null) return;
+        UUID uuid = profile.getUuid();
+        executeAsync(() -> {
+            int bays = dc.dcessentials.modules.forge.PlayerForgeProfile.DEFAULT_BAYS;
+            int totalForged = 0;
+            List<dc.dcessentials.modules.forge.ForgeSlotState> loadedSlots = new ArrayList<>();
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "SELECT unlocked_bays, total_forged FROM dce_forge_player WHERE uuid = ?")) {
+                    ps.setString(1, uuid.toString());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            bays = Math.max(dc.dcessentials.modules.forge.PlayerForgeProfile.DEFAULT_BAYS,
+                                    Math.min(dc.dcessentials.modules.forge.PlayerForgeProfile.MAX_BAYS, rs.getInt("unlocked_bays")));
+                            totalForged = Math.max(0, rs.getInt("total_forged"));
+                        }
+                    }
+                } catch (SQLException e) {
+                    log.warning("[Database] Error loading dce_forge_player: " + e.getMessage());
+                }
+                try (PreparedStatement ps2 = getConnection().prepareStatement(
+                        "SELECT bay_index, recipe_id, status, started_at, ends_at, total_duration_ms, fuel_boost_ms, input_item_b64 FROM dce_forge_slots WHERE uuid = ?")) {
+                    ps2.setString(1, uuid.toString());
+                    try (ResultSet rs2 = ps2.executeQuery()) {
+                        while (rs2.next()) {
+                            int bayIdx = rs2.getInt("bay_index");
+                            if (bayIdx < 0 || bayIdx >= dc.dcessentials.modules.forge.PlayerForgeProfile.MAX_BAYS) continue;
+                            String statusRaw = rs2.getString("status");
+                            dc.dcessentials.modules.forge.ForgeSlotState.Status st = dc.dcessentials.modules.forge.ForgeSlotState.Status.IDLE;
+                            if (statusRaw != null) {
+                                try {
+                                    st = dc.dcessentials.modules.forge.ForgeSlotState.Status.valueOf(statusRaw.toUpperCase(Locale.ROOT));
+                                } catch (IllegalArgumentException ignored) {}
+                            }
+                            loadedSlots.add(new dc.dcessentials.modules.forge.ForgeSlotState(
+                                    bayIdx,
+                                    rs2.getString("recipe_id"),
+                                    st,
+                                    rs2.getLong("started_at"),
+                                    rs2.getLong("ends_at"),
+                                    rs2.getLong("total_duration_ms"),
+                                    rs2.getLong("fuel_boost_ms"),
+                                    rs2.getString("input_item_b64")
+                            ));
+                        }
+                    }
+                } catch (SQLException e) {
+                    log.warning("[Database] Error loading dce_forge_slots: " + e.getMessage());
+                }
+            }
+
+            final int finalBays = bays;
+            final int finalTotal = totalForged;
+            Runnable apply = () -> {
+                profile.setUnlockedBays(finalBays);
+                profile.setTotalForged(finalTotal);
+                for (dc.dcessentials.modules.forge.ForgeSlotState loaded : loadedSlots) {
+                    dc.dcessentials.modules.forge.ForgeSlotState target = profile.getBay(loaded.getBayIndex());
+                    if (target != null && target.getStatus() == dc.dcessentials.modules.forge.ForgeSlotState.Status.IDLE) {
+                        dc.dcessentials.modules.forge.ForgeSlotState updated = loaded;
+                        updated.tickCompletion();
+                        profile.getBays().set(loaded.getBayIndex(), updated);
+                    }
+                }
+                profile.setLoaded(true);
+                if (onCompleteMainThread != null) {
+                    onCompleteMainThread.run();
+                }
+            };
+            if (DCCosmetics.getInstance().isEnabled() && !Bukkit.isPrimaryThread()) {
+                Bukkit.getScheduler().runTask(DCCosmetics.getInstance(), apply);
+            } else {
+                apply.run();
+            }
+        });
+    }
+
+    public void saveForgeProfile(dc.dcessentials.modules.forge.PlayerForgeProfile profile, boolean sync) {
+        if (profile == null) return;
+        final UUID uuid = profile.getUuid();
+        final int unlockedBays = profile.getUnlockedBays();
+        final int totalForged = profile.getTotalForged();
+        final long now = System.currentTimeMillis();
+        final List<dc.dcessentials.modules.forge.ForgeSlotState> copySlots = new ArrayList<>();
+        for (dc.dcessentials.modules.forge.ForgeSlotState st : profile.getBays()) {
+            copySlots.add(new dc.dcessentials.modules.forge.ForgeSlotState(
+                    st.getBayIndex(), st.getRecipeId(), st.getStatus(),
+                    st.getStartedAt(), st.getEndsAt(), st.getTotalDurationMs(),
+                    st.getFuelBoostMs(), st.getInputItemB64()
+            ));
+        }
+
+        Runnable task = () -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_forge_player (uuid, unlocked_bays, total_forged, updated_at) VALUES (?, ?, ?, ?)")) {
+                    ps.setString(1, uuid.toString());
+                    ps.setInt(2, unlockedBays);
+                    ps.setInt(3, totalForged);
+                    ps.setLong(4, now);
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_forge_player: " + e.getMessage());
+                }
+                try (PreparedStatement ps2 = getConnection().prepareStatement(
+                        "REPLACE INTO dce_forge_slots (uuid, bay_index, recipe_id, status, started_at, ends_at, total_duration_ms, fuel_boost_ms, input_item_b64) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                    for (dc.dcessentials.modules.forge.ForgeSlotState st : copySlots) {
+                        ps2.setString(1, uuid.toString());
+                        ps2.setInt(2, st.getBayIndex());
+                        ps2.setString(3, st.getRecipeId());
+                        ps2.setString(4, st.getStatus().name());
+                        ps2.setLong(5, st.getStartedAt());
+                        ps2.setLong(6, st.getEndsAt());
+                        ps2.setLong(7, st.getTotalDurationMs());
+                        ps2.setLong(8, st.getFuelBoostMs());
+                        ps2.setString(9, st.getInputItemB64());
+                        ps2.addBatch();
+                    }
+                    ps2.executeBatch();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_forge_slots: " + e.getMessage());
+                }
+            }
+        };
+
+        if (sync || dbExecutor.isShutdown() || !DCCosmetics.getInstance().isEnabled()) {
+            task.run();
+        } else {
+            dbExecutor.submit(task);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 5: Guild Bastions, Cable/Turret Nodes & Frontier Lease Persistence
+    // -------------------------------------------------------------------------
+
+    public synchronized List<dc.dcessentials.modules.guilds.model.GuildBastion> loadAllBastionsSync() {
+        List<dc.dcessentials.modules.guilds.model.GuildBastion> list = new ArrayList<>();
+        Map<String, dc.dcessentials.modules.guilds.model.GuildBastion> byId = new LinkedHashMap<>();
+
+        try (Statement s = getConnection().createStatement();
+             ResultSet rs = s.executeQuery("SELECT * FROM dce_bastions")) {
+            while (rs.next()) {
+                dc.dcessentials.modules.guilds.model.GuildBastion b = new dc.dcessentials.modules.guilds.model.GuildBastion(
+                        rs.getString("id"),
+                        rs.getString("guild_id"),
+                        rs.getString("guild_name"),
+                        rs.getLong("claim_id"),
+                        rs.getString("world"),
+                        rs.getInt("min_x"),
+                        rs.getInt("max_x"),
+                        rs.getInt("min_z"),
+                        rs.getInt("max_z"),
+                        rs.getInt("core_x"),
+                        rs.getInt("core_y"),
+                        rs.getInt("core_z"),
+                        rs.getInt("core_level"),
+                        rs.getDouble("core_hp"),
+                        rs.getLong("rebuild_until"),
+                        rs.getLong("conquer_cooldown_until"),
+                        rs.getLong("dominion_until"),
+                        rs.getInt("test_bastion") == 1,
+                        rs.getLong("created_at")
+                );
+                byId.put(b.getId(), b);
+                list.add(b);
+            }
+        } catch (SQLException e) {
+            log.warning("[Database] Error loading dce_bastions: " + e.getMessage());
+        }
+
+        try (Statement s = getConnection().createStatement();
+             ResultSet rs = s.executeQuery("SELECT * FROM dce_bastion_nodes")) {
+            while (rs.next()) {
+                String bId = rs.getString("bastion_id");
+                dc.dcessentials.modules.guilds.model.GuildBastion bastion = byId.get(bId);
+                if (bastion == null) continue;
+                dc.dcessentials.modules.guilds.model.BastionHardwareType type =
+                        dc.dcessentials.modules.guilds.model.BastionHardwareType.parse(rs.getString("node_type"));
+                if (type == null) continue;
+
+                UUID nodeUuid = null;
+                try {
+                    nodeUuid = UUID.fromString(rs.getString("node_id"));
+                } catch (Throwable ignored) {}
+
+                dc.dcessentials.modules.guilds.model.BastionNode node = new dc.dcessentials.modules.guilds.model.BastionNode(
+                        nodeUuid,
+                        bId,
+                        type,
+                        rs.getString("world"),
+                        rs.getInt("x"),
+                        rs.getInt("y"),
+                        rs.getInt("z"),
+                        rs.getDouble("hp"),
+                        rs.getDouble("max_hp"),
+                        rs.getInt("powered") == 1,
+                        rs.getDouble("stored_coins"),
+                        rs.getInt("stored_micro"),
+                        rs.getInt("stored_embers")
+                );
+                bastion.putNode(node);
+            }
+        } catch (SQLException e) {
+            log.warning("[Database] Error loading dce_bastion_nodes: " + e.getMessage());
+        }
+        return list;
+    }
+
+    public void saveBastion(dc.dcessentials.modules.guilds.model.GuildBastion bastion, boolean sync) {
+        if (bastion == null) return;
+        final List<dc.dcessentials.modules.guilds.model.BastionNode> nodesCopy = new ArrayList<>(bastion.getNodes());
+        Runnable task = () -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_bastions (id, guild_id, guild_name, claim_id, world, min_x, max_x, min_z, max_z, core_x, core_y, core_z, core_level, core_hp, rebuild_until, conquer_cooldown_until, dominion_until, test_bastion, created_at) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                    ps.setString(1, bastion.getId());
+                    ps.setString(2, bastion.getGuildId());
+                    ps.setString(3, bastion.getGuildName());
+                    ps.setLong(4, bastion.getClaimId());
+                    ps.setString(5, bastion.getWorldName());
+                    ps.setInt(6, bastion.getMinX());
+                    ps.setInt(7, bastion.getMaxX());
+                    ps.setInt(8, bastion.getMinZ());
+                    ps.setInt(9, bastion.getMaxZ());
+                    ps.setInt(10, bastion.getCoreX());
+                    ps.setInt(11, bastion.getCoreY());
+                    ps.setInt(12, bastion.getCoreZ());
+                    ps.setInt(13, bastion.getCoreLevel());
+                    ps.setDouble(14, bastion.getCoreHp());
+                    ps.setLong(15, bastion.getRebuildUntil());
+                    ps.setLong(16, bastion.getConquerCooldownUntil());
+                    ps.setLong(17, bastion.getDominionUntil());
+                    ps.setInt(18, bastion.isTestBastion() ? 1 : 0);
+                    ps.setLong(19, bastion.getCreatedAt());
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_bastions: " + e.getMessage());
+                }
+
+                try (PreparedStatement del = getConnection().prepareStatement("DELETE FROM dce_bastion_nodes WHERE bastion_id = ?")) {
+                    del.setString(1, bastion.getId());
+                    del.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error clearing dce_bastion_nodes: " + e.getMessage());
+                }
+
+                if (!nodesCopy.isEmpty()) {
+                    try (PreparedStatement ins = getConnection().prepareStatement(
+                            "REPLACE INTO dce_bastion_nodes (node_id, bastion_id, node_type, world, x, y, z, hp, max_hp, powered, stored_coins, stored_micro, stored_embers) " +
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                        for (var n : nodesCopy) {
+                            ins.setString(1, n.getNodeId().toString());
+                            ins.setString(2, n.getBastionId());
+                            ins.setString(3, n.getType().getId());
+                            ins.setString(4, n.getWorldName());
+                            ins.setInt(5, n.getX());
+                            ins.setInt(6, n.getY());
+                            ins.setInt(7, n.getZ());
+                            ins.setDouble(8, n.getHp());
+                            ins.setDouble(9, n.getMaxHp());
+                            ins.setInt(10, n.isPowered() ? 1 : 0);
+                            ins.setDouble(11, n.getStoredCoins());
+                            ins.setInt(12, n.getStoredMicro());
+                            ins.setInt(13, n.getStoredEmbers());
+                            ins.addBatch();
+                        }
+                        ins.executeBatch();
+                    } catch (SQLException e) {
+                        log.warning("[Database] Error saving dce_bastion_nodes: " + e.getMessage());
+                    }
+                }
+            }
+        };
+
+        if (sync || dbExecutor.isShutdown() || !DCCosmetics.getInstance().isEnabled()) {
+            task.run();
+        } else {
+            dbExecutor.submit(task);
+        }
+    }
+
+    public void deleteBastion(String bastionId, boolean sync) {
+        if (bastionId == null) return;
+        Runnable task = () -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement p1 = getConnection().prepareStatement("DELETE FROM dce_bastion_nodes WHERE bastion_id = ?");
+                     PreparedStatement p2 = getConnection().prepareStatement("DELETE FROM dce_bastions WHERE id = ?")) {
+                    p1.setString(1, bastionId);
+                    p1.executeUpdate();
+                    p2.setString(1, bastionId);
+                    p2.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error deleting bastion: " + e.getMessage());
+                }
+            }
+        };
+        if (sync || dbExecutor.isShutdown() || !DCCosmetics.getInstance().isEnabled()) {
+            task.run();
+        } else {
+            dbExecutor.submit(task);
+        }
+    }
+
+    public record FrontierLeaseRecord(long claimId, UUID ownerUuid, String worldName, long firstSeenAt, long lastWarnAt) {}
+
+    public synchronized Map<Long, FrontierLeaseRecord> loadFrontierLeasesSync() {
+        Map<Long, FrontierLeaseRecord> out = new HashMap<>();
+        try (Statement s = getConnection().createStatement();
+             ResultSet rs = s.executeQuery("SELECT claim_id, owner_uuid, world, first_seen_at, last_warn_at FROM dce_frontier_leases")) {
+            while (rs.next()) {
+                long id = rs.getLong("claim_id");
+                UUID u = null;
+                try {
+                    String raw = rs.getString("owner_uuid");
+                    if (raw != null && !raw.isBlank()) u = UUID.fromString(raw);
+                } catch (Throwable ignored) {}
+                out.put(id, new FrontierLeaseRecord(id, u, rs.getString("world"), rs.getLong("first_seen_at"), rs.getLong("last_warn_at")));
+            }
+        } catch (SQLException e) {
+            log.warning("[Database] Error loading dce_frontier_leases: " + e.getMessage());
+        }
+        return out;
+    }
+
+    public void saveFrontierLease(FrontierLeaseRecord rec) {
+        if (rec == null) return;
+        executeAsync(() -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_frontier_leases (claim_id, owner_uuid, world, first_seen_at, last_warn_at) VALUES (?, ?, ?, ?, ?)")) {
+                    ps.setLong(1, rec.claimId());
+                    ps.setString(2, rec.ownerUuid() != null ? rec.ownerUuid().toString() : null);
+                    ps.setString(3, rec.worldName());
+                    ps.setLong(4, rec.firstSeenAt());
+                    ps.setLong(5, rec.lastWarnAt());
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_frontier_leases: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    public void deleteFrontierLease(long claimId) {
+        executeAsync(() -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement("DELETE FROM dce_frontier_leases WHERE claim_id = ?")) {
+                    ps.setLong(1, claimId);
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error deleting dce_frontier_leases: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    // =========================================================================
+    // VIP CASINO, GUILD PROGRESSION & CASINO BUTLER UNIFIED PERSISTENCE (v3)
+    // =========================================================================
+
+    public record CasinoVipPlayerRecord(String honorific, String aura, boolean loungeSpeed,
+                                        long lastElixirMillis, String butlerStaffId, String clubStaffId,
+                                        String clubNickname, String clubAura, boolean clubSpeed, long lastClubShotMillis) {}
+
+    public synchronized Map<UUID, CasinoVipPlayerRecord> loadAllCasinoVipPlayersSync() {
+        Map<UUID, CasinoVipPlayerRecord> out = new HashMap<>();
+        try (Statement s = getConnection().createStatement();
+             ResultSet rs = s.executeQuery("SELECT uuid, honorific, aura, lounge_speed, last_elixir, butler_staff_id, club_staff_id, club_nickname, club_aura, club_speed, last_club_shot FROM dce_casino_vip_players")) {
+            while (rs.next()) {
+                try {
+                    UUID uid = UUID.fromString(rs.getString("uuid"));
+                    out.put(uid, new CasinoVipPlayerRecord(
+                            rs.getString("honorific"),
+                            rs.getString("aura"),
+                            rs.getInt("lounge_speed") != 0,
+                            rs.getLong("last_elixir"),
+                            rs.getString("butler_staff_id"),
+                            rs.getString("club_staff_id"),
+                            rs.getString("club_nickname"),
+                            rs.getString("club_aura"),
+                            rs.getInt("club_speed") != 0,
+                            rs.getLong("last_club_shot")
+                    ));
+                } catch (IllegalArgumentException ignored) {}
+            }
+        } catch (SQLException e) {
+            log.warning("[Database] Error loading dce_casino_vip_players: " + e.getMessage());
+        }
+        return out;
+    }
+
+    public void saveCasinoVipPlayer(UUID uuid, String honorific, String aura, boolean loungeSpeed,
+                                    long lastElixirMillis, String butlerStaffId, String clubStaffId,
+                                    String clubNickname, String clubAura, boolean clubSpeed, long lastClubShotMillis,
+                                    boolean sync) {
+        if (uuid == null) return;
+        Runnable task = () -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_casino_vip_players (uuid, honorific, aura, lounge_speed, last_elixir, butler_staff_id, club_staff_id, club_nickname, club_aura, club_speed, last_club_shot, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                    ps.setString(1, uuid.toString());
+                    ps.setString(2, honorific != null ? honorific : "sir");
+                    ps.setString(3, aura != null ? aura : "gold");
+                    ps.setInt(4, loungeSpeed ? 1 : 0);
+                    ps.setLong(5, Math.max(0L, lastElixirMillis));
+                    ps.setString(6, butlerStaffId != null ? butlerStaffId : "");
+                    ps.setString(7, clubStaffId != null ? clubStaffId : "");
+                    ps.setString(8, clubNickname != null ? clubNickname : "babe");
+                    ps.setString(9, clubAura != null ? clubAura : "neon_rose");
+                    ps.setInt(10, clubSpeed ? 1 : 0);
+                    ps.setLong(11, Math.max(0L, lastClubShotMillis));
+                    ps.setLong(12, System.currentTimeMillis());
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_casino_vip_players: " + e.getMessage());
+                }
+            }
+        };
+        if (sync || dbExecutor.isShutdown() || !DCCosmetics.getInstance().isEnabled()) {
+            task.run();
+        } else {
+            dbExecutor.submit(task);
+        }
+    }
+
+    public synchronized Map<String, Long> loadAllGuildProgressionSync() {
+        Map<String, Long> out = new HashMap<>();
+        try (Statement s = getConnection().createStatement();
+             ResultSet rs = s.executeQuery("SELECT guild_id, xp FROM dce_guild_progression")) {
+            while (rs.next()) {
+                String gid = rs.getString("guild_id");
+                if (gid != null && !gid.isBlank()) {
+                    out.put(gid, Math.max(0L, rs.getLong("xp")));
+                }
+            }
+        } catch (SQLException e) {
+            log.warning("[Database] Error loading dce_guild_progression: " + e.getMessage());
+        }
+        return out;
+    }
+
+    public void saveGuildProgression(String guildId, long xp, boolean sync) {
+        if (guildId == null || guildId.isBlank()) return;
+        Runnable task = () -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_guild_progression (guild_id, xp, updated_at) VALUES (?, ?, ?)")) {
+                    ps.setString(1, guildId);
+                    ps.setLong(2, Math.max(0L, xp));
+                    ps.setLong(3, System.currentTimeMillis());
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_guild_progression: " + e.getMessage());
+                }
+            }
+        };
+        if (sync || dbExecutor.isShutdown() || !DCCosmetics.getInstance().isEnabled()) {
+            task.run();
+        } else {
+            dbExecutor.submit(task);
+        }
+    }
+
+    public void saveGuildProgressionBatch(Map<String, Long> guildXpMap, boolean sync) {
+        if (guildXpMap == null || guildXpMap.isEmpty()) return;
+        Map<String, Long> snapshot = new HashMap<>(guildXpMap);
+        Runnable task = () -> {
+            synchronized (DatabaseManager.this) {
+                long now = System.currentTimeMillis();
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_guild_progression (guild_id, xp, updated_at) VALUES (?, ?, ?)")) {
+                    for (Map.Entry<String, Long> entry : snapshot.entrySet()) {
+                        if (entry.getKey() == null || entry.getKey().isBlank()) continue;
+                        ps.setString(1, entry.getKey());
+                        ps.setLong(2, Math.max(0L, entry.getValue()));
+                        ps.setLong(3, now);
+                        ps.addBatch();
+                    }
+                    ps.executeBatch();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error batch-saving dce_guild_progression: " + e.getMessage());
+                }
+            }
+        };
+        if (sync || dbExecutor.isShutdown() || !DCCosmetics.getInstance().isEnabled()) {
+            task.run();
+        } else {
+            dbExecutor.submit(task);
+        }
+    }
+
+    public void recordCasinoButlerOrder(UUID playerUuid, String playerName, String section,
+                                        String stationId, String itemId, String itemName,
+                                        int quantity, double totalCost) {
+        if (playerUuid == null || itemId == null) return;
+        executeAsync(() -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "INSERT INTO dce_casino_butler_orders (order_uuid, player_uuid, player_name, section, station_id, item_id, item_name, quantity, total_cost, ordered_at) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                    ps.setString(1, UUID.randomUUID().toString());
+                    ps.setString(2, playerUuid.toString());
+                    ps.setString(3, playerName != null ? playerName : "Unknown");
+                    ps.setString(4, section != null ? section : "STANDARD");
+                    ps.setString(5, stationId != null ? stationId : "default");
+                    ps.setString(6, itemId);
+                    ps.setString(7, itemName != null ? itemName : itemId);
+                    ps.setInt(8, Math.max(1, quantity));
+                    ps.setDouble(9, Math.max(0.0, totalCost));
+                    ps.setLong(10, System.currentTimeMillis());
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error recording dce_casino_butler_orders: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    public record DancerTipRecord(UUID playerUuid, String playerName, double totalTipped,
+                                  int tipCount, double largestTip, String lastPoleId, long updatedAt) {}
+
+    public record DancerPoleTipRecord(String poleId, UUID playerUuid, String playerName,
+                                      double totalTipped, int tipCount, double largestTip, long updatedAt) {}
+
+    public synchronized List<DancerTipRecord> loadAllDancerTipsSync() {
+        List<DancerTipRecord> out = new ArrayList<>();
+        try (Statement s = getConnection().createStatement();
+             ResultSet rs = s.executeQuery(
+                     "SELECT uuid, player_name, total_tipped, tip_count, largest_tip, last_pole_id, updated_at " +
+                     "FROM dce_casino_dancer_tips ORDER BY total_tipped DESC")) {
+            while (rs.next()) {
+                try {
+                    UUID uid = UUID.fromString(rs.getString("uuid"));
+                    out.add(new DancerTipRecord(
+                            uid,
+                            rs.getString("player_name"),
+                            Math.max(0.0, rs.getDouble("total_tipped")),
+                            Math.max(0, rs.getInt("tip_count")),
+                            Math.max(0.0, rs.getDouble("largest_tip")),
+                            rs.getString("last_pole_id"),
+                            rs.getLong("updated_at")
+                    ));
+                } catch (IllegalArgumentException ignored) {}
+            }
+        } catch (SQLException e) {
+            log.warning("[Database] Error loading dce_casino_dancer_tips: " + e.getMessage());
+        }
+        return out;
+    }
+
+    public synchronized List<DancerPoleTipRecord> loadAllDancerPoleTipsSync() {
+        List<DancerPoleTipRecord> out = new ArrayList<>();
+        try (Statement s = getConnection().createStatement();
+             ResultSet rs = s.executeQuery(
+                     "SELECT pole_id, player_uuid, player_name, total_tipped, tip_count, largest_tip, updated_at " +
+                     "FROM dce_casino_dancer_pole_tips ORDER BY total_tipped DESC")) {
+            while (rs.next()) {
+                try {
+                    String pid = rs.getString("pole_id");
+                    UUID uid = UUID.fromString(rs.getString("player_uuid"));
+                    if (pid == null || pid.isBlank()) continue;
+                    out.add(new DancerPoleTipRecord(
+                            pid.toLowerCase(Locale.ROOT),
+                            uid,
+                            rs.getString("player_name"),
+                            Math.max(0.0, rs.getDouble("total_tipped")),
+                            Math.max(0, rs.getInt("tip_count")),
+                            Math.max(0.0, rs.getDouble("largest_tip")),
+                            rs.getLong("updated_at")
+                    ));
+                } catch (IllegalArgumentException ignored) {}
+            }
+        } catch (SQLException e) {
+            log.warning("[Database] Error loading dce_casino_dancer_pole_tips: " + e.getMessage());
+        }
+        return out;
+    }
+
+    public void saveDancerPoleTipRecord(DancerPoleTipRecord rec, boolean sync) {
+        if (rec == null || rec.poleId() == null || rec.poleId().isBlank() || rec.playerUuid() == null) return;
+        Runnable task = () -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_casino_dancer_pole_tips (pole_id, player_uuid, player_name, total_tipped, tip_count, largest_tip, updated_at) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+                    ps.setString(1, rec.poleId().toLowerCase(Locale.ROOT));
+                    ps.setString(2, rec.playerUuid().toString());
+                    ps.setString(3, rec.playerName() != null ? rec.playerName() : "Guest");
+                    ps.setDouble(4, Math.max(0.0, rec.totalTipped()));
+                    ps.setInt(5, Math.max(0, rec.tipCount()));
+                    ps.setDouble(6, Math.max(0.0, rec.largestTip()));
+                    ps.setLong(7, rec.updatedAt() > 0L ? rec.updatedAt() : System.currentTimeMillis());
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_casino_dancer_pole_tips: " + e.getMessage());
+                }
+            }
+        };
+        if (sync || dbExecutor.isShutdown() || !DCCosmetics.getInstance().isEnabled()) {
+            task.run();
+        } else {
+            dbExecutor.submit(task);
+        }
+    }
+
+    public void saveDancerTipRecord(DancerTipRecord rec, boolean sync) {
+        if (rec == null || rec.playerUuid() == null) return;
+        Runnable task = () -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_casino_dancer_tips (uuid, player_name, total_tipped, tip_count, largest_tip, last_pole_id, updated_at) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+                    ps.setString(1, rec.playerUuid().toString());
+                    ps.setString(2, rec.playerName() != null ? rec.playerName() : "Guest");
+                    ps.setDouble(3, Math.max(0.0, rec.totalTipped()));
+                    ps.setInt(4, Math.max(0, rec.tipCount()));
+                    ps.setDouble(5, Math.max(0.0, rec.largestTip()));
+                    ps.setString(6, rec.lastPoleId() != null ? rec.lastPoleId() : "");
+                    ps.setLong(7, rec.updatedAt() > 0L ? rec.updatedAt() : System.currentTimeMillis());
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_casino_dancer_tips: " + e.getMessage());
+                }
+            }
+        };
+        if (sync || dbExecutor.isShutdown() || !DCCosmetics.getInstance().isEnabled()) {
+            task.run();
+        } else {
+            dbExecutor.submit(task);
+        }
+    }
+
+    /**
+     * Automatically migrates existing SQLite data into MySQL once when switching {@code database.type}
+     * from {@code sqlite} to {@code mysql}, ensuring zero-downtime data preservation across all tables.
+     */
+    private synchronized void migrateSqliteToMySqlIfNeeded() {
+        if (!useMySQL || sqliteFile == null || !sqliteFile.exists() || sqliteFile.length() == 0L) return;
+        try {
+            try (PreparedStatement chk = getConnection().prepareStatement("SELECT v FROM dce_meta WHERE k = 'mysql_migrated_from_sqlite'");
+                 ResultSet rs = chk.executeQuery()) {
+                if (rs.next()) return;
+            }
+        } catch (SQLException ignored) {
+            return;
+        }
+
+        String sqliteUrl = "jdbc:sqlite:" + sqliteFile.getAbsolutePath();
+        try (Connection sqConn = DriverManager.getConnection(sqliteUrl)) {
+            List<String> tables = new ArrayList<>();
+            try (Statement st = sqConn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'dce_%'")) {
+                while (rs.next()) {
+                    String tbl = rs.getString("name");
+                    if (tbl != null && !tbl.equalsIgnoreCase("dce_meta")) {
+                        tables.add(tbl);
+                    }
+                }
+            }
+            if (tables.isEmpty()) return;
+
+            Connection mysqlConn = getConnection();
+            boolean prevAuto = mysqlConn.getAutoCommit();
+            mysqlConn.setAutoCommit(false);
+            long totalRows = 0L;
+            try {
+                for (String tbl : tables) {
+                    if (!hasTableOnConnection(mysqlConn, tbl)) continue;
+                    try (Statement readSt = sqConn.createStatement();
+                         ResultSet rows = readSt.executeQuery("SELECT * FROM " + tbl)) {
+                        ResultSetMetaData meta = rows.getMetaData();
+                        int colCount = meta.getColumnCount();
+                        if (colCount <= 0) continue;
+
+                        StringBuilder cols = new StringBuilder();
+                        StringBuilder qMarks = new StringBuilder();
+                        for (int i = 1; i <= colCount; i++) {
+                            if (i > 1) {
+                                cols.append(", ");
+                                qMarks.append(", ");
+                            }
+                            cols.append(meta.getColumnName(i));
+                            qMarks.append("?");
+                        }
+                        String upsert = "REPLACE INTO " + tbl + " (" + cols + ") VALUES (" + qMarks + ")";
+                        try (PreparedStatement insert = mysqlConn.prepareStatement(upsert)) {
+                            int batchCount = 0;
+                            while (rows.next()) {
+                                for (int i = 1; i <= colCount; i++) {
+                                    insert.setObject(i, rows.getObject(i));
+                                }
+                                insert.addBatch();
+                                totalRows++;
+                                if (++batchCount % 250 == 0) {
+                                    insert.executeBatch();
+                                }
+                            }
+                            if (batchCount % 250 != 0) {
+                                insert.executeBatch();
+                            }
+                        }
+                    }
+                }
+                try (PreparedStatement mark = mysqlConn.prepareStatement(
+                        "REPLACE INTO dce_meta (k, v) VALUES ('mysql_migrated_from_sqlite', ?)")) {
+                    mark.setString(1, String.valueOf(System.currentTimeMillis()));
+                    mark.executeUpdate();
+                }
+                mysqlConn.commit();
+                log.info("[Database] Automatically migrated " + totalRows + " row(s) across " + tables.size() + " SQLite table(s) into MySQL!");
+            } catch (SQLException ex) {
+                try { mysqlConn.rollback(); } catch (SQLException ignored) {}
+                log.warning("[Database] SQLite -> MySQL migration rolled back: " + ex.getMessage());
+            } finally {
+                try { mysqlConn.setAutoCommit(prevAuto); } catch (SQLException ignored) {}
+            }
+        } catch (SQLException e) {
+            log.warning("[Database] Could not inspect local SQLite during MySQL migration: " + e.getMessage());
+        }
+    }
+
+    private boolean hasTableOnConnection(Connection conn, String tableName) {
+        try (ResultSet rs = conn.getMetaData().getTables(null, null, tableName, new String[]{"TABLE"})) {
+            return rs.next();
+        } catch (SQLException e) {
+            return false;
+        }
     }
 
     public void close() {

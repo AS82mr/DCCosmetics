@@ -28,7 +28,7 @@ public class EmperorCommand implements CommandExecutor, TabCompleter {
     private final DCCosmetics plugin;
     private final EmperorBossManager manager;
 
-    private static final List<String> SUBS = Arrays.asList("scale", "reset", "info", "testheal", "clean", "heal");
+    private static final List<String> SUBS = Arrays.asList("scale", "reset", "info", "testheal", "clean", "heal", "flashback", "puzzle", "skip", "phase3rift");
 
     public EmperorCommand(DCCosmetics plugin, EmperorBossManager manager) {
         this.plugin = plugin;
@@ -55,18 +55,86 @@ public class EmperorCommand implements CommandExecutor, TabCompleter {
             return handleCoordHeal(sender, args);
         }
 
+        if (args.length > 0 && (args[0].equalsIgnoreCase("skip") || args[0].equalsIgnoreCase("memoryskip"))) {
+            Player target = (args.length >= 2 && (sender.hasPermission("dragoncote.admin") || sender.hasPermission("dcessentials.admin")))
+                    ? Bukkit.getPlayer(args[1])
+                    : (sender instanceof Player p ? p : null);
+            if (target == null) {
+                DCMessage.sendError(sender, "Player not found.");
+                return true;
+            }
+            if (plugin.getMemoryPuzzleDirector() == null) return true;
+            boolean enabled = plugin.getMemoryPuzzleDirector().toggleSpeedrunSkip(target);
+            DCMessage.sendInfo(target, "Memory Rift Speedrun Skip is now "
+                    + (enabled ? "&#A3E635ENABLED &#BAE6FD(Phase III flashbacks will auto-skip when all fighters opt in)" : "&#FCA5A5DISABLED &#BAE6FD(Phase III memory puzzles active)") + ".");
+            if (!target.equals(sender)) {
+                DCMessage.sendInfo(sender, "Toggled Memory Rift Speedrun Skip for &#FFFFFF" + target.getName() + " &#BAE6FD→ " + (enabled ? "ENABLED" : "DISABLED"));
+            }
+            return true;
+        }
+
         if (!sender.hasPermission("dragoncote.admin") && !sender.hasPermission("dcessentials.admin")) {
             DCMessage.sendError(sender, "You do not have permission to execute this command.");
             return true;
         }
 
-        // Handle `/emperortest [heal|scale <N>|reset|info]`
+        // Handle `/emperortest [heal|scale <N>|reset|info|flashback]`
         if (args.length == 0) {
             sendHelp(sender);
             return true;
         }
 
         String sub = args[0].toLowerCase(Locale.ROOT);
+        if (sub.equals("phase3rift")) {
+            manager.triggerPhase3Flashback();
+            return true;
+        }
+
+        if (sub.equals("flashback") || sub.equals("puzzle") || sub.equals("rift")) {
+            if (plugin.getMemoryPuzzleDirector() == null) {
+                DCMessage.sendError(sender, "MemoryPuzzleDirector is not initialized.");
+                return true;
+            }
+            MemoryPuzzleDirector director = plugin.getMemoryPuzzleDirector();
+            MemoryPuzzleDirector.PuzzleVariant variant = null;
+            if (args.length >= 2 && !args[1].equalsIgnoreCase("next") && !args[1].equalsIgnoreCase("auto")) {
+                variant = MemoryPuzzleDirector.PuzzleVariant.parse(args[1]);
+                if (variant == null) {
+                    DCMessage.sendError(sender, "Unknown memory puzzle variant: " + args[1] + " (use 1-8, courtyard, bakery, orchard, market, cellar, bridge, ruins, docks, or next).");
+                    return true;
+                }
+            }
+            List<Player> targets = new ArrayList<>();
+            if (args.length >= 3) {
+                if (args[2].equalsIgnoreCase("all") || args[2].equalsIgnoreCase("arena")) {
+                    targets.addAll(manager.getArenaFighters());
+                    if (targets.isEmpty() && sender instanceof Player sp) targets.add(sp);
+                } else {
+                    Player tp = Bukkit.getPlayer(args[2]);
+                    if (tp == null) {
+                        DCMessage.sendError(sender, "Player not found: " + args[2]);
+                        return true;
+                    }
+                    targets.add(tp);
+                }
+            } else if (sender instanceof Player sp) {
+                targets.add(sp);
+            } else {
+                targets.addAll(manager.getArenaFighters());
+            }
+
+            if (targets.isEmpty()) {
+                DCMessage.sendError(sender, "No eligible players found to enter the B&W Memory Rift.");
+                return true;
+            }
+            boolean ok = director.startFlashback(targets, variant, MemoryPuzzleDirector.TriggerSource.MANUAL_ECHO, 16, manager.getEmperorEntity());
+            if (ok) {
+                DCMessage.sendQuest(sender, "Launched B&W Memory Puzzle Rift for &#FFFFFF" + targets.size() + " player(s)&#F3E8FF.");
+            } else {
+                DCMessage.sendWarning(sender, "Target player(s) are already inside an active Memory Rift.");
+            }
+            return true;
+        }
         if (sub.equals("scale")) {
             if (args.length < 2) {
                 DCMessage.sendHelp(sender, "Usage: &#FFFFFF/dce emperor scale <players> [hp%]");
@@ -182,6 +250,8 @@ public class EmperorCommand implements CommandExecutor, TabCompleter {
     private void sendHelp(CommandSender sender) {
         DCMessage.sendHelp(sender, "Emperor Admin Commands:");
         sender.sendMessage(ColorUtil.colorize("  &f/dce emperor scale <players> [hp%] &7- Simulate player scaling, BossBar & scoreboard"));
+        sender.sendMessage(ColorUtil.colorize("  &f/dce emperor flashback [variant|next] [player|all] &7- Trigger B&W Memory Puzzle Rift"));
+        sender.sendMessage(ColorUtil.colorize("  &f/dce emperor skip [player] &7- Toggle Phase III speedrun memory skip"));
         sender.sendMessage(ColorUtil.colorize("  &f/dce emperor reset &7- Clear manual simulation override"));
         sender.sendMessage(ColorUtil.colorize("  &f/dce emperor info &7- Inspect tracked entity, scale & HP"));
         sender.sendMessage(ColorUtil.colorize("  &f/dce emperor testheal &7- Preview floating +12 ❤ TextDisplay"));
@@ -197,12 +267,30 @@ public class EmperorCommand implements CommandExecutor, TabCompleter {
         if (args.length == 1) {
             List<String> out = new ArrayList<>();
             List<String> subs = new ArrayList<>(SUBS);
-            subs.addAll(Arrays.asList("off", "clear", "status"));
+            subs.addAll(Arrays.asList("off", "clear", "status", "memoryskip"));
             StringUtil.copyPartialMatches(args[0], subs, out);
             Collections.sort(out);
             return out;
         }
         String sub = args[0].toLowerCase();
+        if (sub.equals("flashback") || sub.equals("puzzle") || sub.equals("rift")) {
+            if (args.length == 2) {
+                List<String> opts = new ArrayList<>(Arrays.asList("next", "1", "2", "3", "4", "5", "6", "7", "8"));
+                for (MemoryPuzzleDirector.PuzzleVariant v : MemoryPuzzleDirector.PuzzleVariant.values()) {
+                    opts.add(v.getKey());
+                }
+                List<String> out = new ArrayList<>();
+                StringUtil.copyPartialMatches(args[1], opts, out);
+                return out;
+            }
+            if (args.length == 3) {
+                List<String> opts = new ArrayList<>(Arrays.asList("all", "arena"));
+                for (Player p : Bukkit.getOnlinePlayers()) opts.add(p.getName());
+                List<String> out = new ArrayList<>();
+                StringUtil.copyPartialMatches(args[2], opts, out);
+                return out;
+            }
+        }
         if (sub.equals("scale")) {
             if (args.length == 2) {
                 List<String> out = new ArrayList<>();

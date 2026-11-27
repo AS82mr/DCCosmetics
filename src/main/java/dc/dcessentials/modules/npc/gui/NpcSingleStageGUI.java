@@ -209,7 +209,6 @@ public class NpcSingleStageGUI implements Listener {
         ItemMeta wMeta = warpItem.getItemMeta();
         if (wMeta != null) {
             String boundWarp = stage.getBoundWarpAlias() != null ? stage.getBoundWarpAlias() : c.getBoundWarpAlias();
-            warpItem.setItemMeta(wMeta);
             wMeta.setDisplayName("§3§lBound District Warp: §b" + (boundWarp != null ? boundWarp.toUpperCase() : "GENERAL / NONE"));
             List<String> wLore = new ArrayList<>();
             wLore.add("§7When this chapter is far away (>50 blocks), the navigation");
@@ -221,6 +220,31 @@ public class NpcSingleStageGUI implements Listener {
         }
         inv.setItem(24, warpItem);
 
+        // Slot 29: Map-Anchored Physical Action Task
+        ItemStack actionItem = new ItemStack(stage.getActionType().getIcon());
+        ItemMeta actMeta = actionItem.getItemMeta();
+        if (actMeta != null) {
+            Location aLoc = stage.getActionLocation();
+            actMeta.setDisplayName("§b§lWorld Action Task: §e" + stage.getActionType().name());
+            List<String> aLore = new ArrayList<>();
+            aLore.add("§7Mode: §f" + stage.getActionType().getDisplayName());
+            aLore.add("§7Target Token: §f" + stage.getActionTarget() + " §8(Count: §f" + stage.getActionCount() + "§8)");
+            aLore.add("§7Radius: §f" + (stage.getActionRadius() <= 0 ? "Anywhere" : ((int) stage.getActionRadius() + "m")));
+            if (aLoc != null && aLoc.getWorld() != null) {
+                aLore.add("§7Anchor: §f" + aLoc.getWorld().getName() + " (" + aLoc.getBlockX() + ", " + aLoc.getBlockY() + ", " + aLoc.getBlockZ() + ")");
+            } else {
+                aLore.add("§7Anchor: §7Inherits NPC / Stage location");
+            }
+            aLore.add("§f");
+            aLore.add("§e▶ Left-Click: §fCycle Action Type");
+            aLore.add("§a▶ Right-Click: §fAnchor Action at YOUR position");
+            aLore.add("§c▶ Shift + Right-Click: §fClear custom Action anchor");
+            aLore.add("§7Edit details: §e/dcnpc setaction " + c.getId() + " " + stageNum + " <type> <target> <count>");
+            actMeta.setLore(aLore);
+            actionItem.setItemMeta(actMeta);
+        }
+        inv.setItem(29, actionItem);
+
         // Slot 40: Save to Disk
         ItemStack saveBtn = new ItemStack(Material.NETHER_STAR);
         ItemMeta sMeta = saveBtn.getItemMeta();
@@ -228,7 +252,7 @@ public class NpcSingleStageGUI implements Listener {
             sMeta.setDisplayName("§6§lSave Changes to Disk");
             List<String> sLore = new ArrayList<>();
             sLore.add("§7Permanently writes all stage settings, custom items,");
-            sLore.add("§7and coordinates to §fcustom_npc_stages.yml§7.");
+            sLore.add("§7and coordinates to §fnpc/custom_stages.yml§7.");
             sMeta.setLore(sLore);
             saveBtn.setItemMeta(sMeta);
         }
@@ -339,9 +363,27 @@ public class NpcSingleStageGUI implements Listener {
                 }
                 break;
 
+            case 29: // World Action Task
+                if (event.getClick() == ClickType.SHIFT_RIGHT) {
+                    stage.setActionLocation(null);
+                    DCMessage.sendInfo(player, "Cleared custom Action anchor (now inherits NPC location).");
+                } else if (event.getClick() == ClickType.RIGHT) {
+                    stage.setActionLocation(player.getLocation().clone());
+                    Location al = stage.getActionLocation();
+                    DCMessage.sendGeneral(player, "Anchored Chapter " + session.stageNum + " task to ("
+                            + al.getBlockX() + ", " + al.getBlockY() + ", " + al.getBlockZ() + ")!");
+                } else {
+                    stage.setActionType(stage.getActionType().next());
+                    DCMessage.sendGeneral(player, "Set World Action Task to: " + stage.getActionType().name());
+                }
+                registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
+                player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.9f, 1.3f);
+                open(player, session.charId, session.stageNum);
+                break;
+
             case 40: // Save to Disk
                 registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-                player.sendMessage(DragoncoteColor.PREFIX_SUCCESS + "Saved Chapter " + session.stageNum + " settings to §fcustom_npc_stages.yml§a!");
+                player.sendMessage(DragoncoteColor.PREFIX_SUCCESS + "Saved Chapter " + session.stageNum + " settings to §fnpc/custom_stages.yml§a!");
                 player.playSound(player.getLocation(), Sound.BLOCK_ANVIL_USE, 0.8f, 1.2f);
                 break;
 

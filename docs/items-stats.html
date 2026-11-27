@@ -126,31 +126,36 @@
         <div class="grid-2">
           <div class="box">
             <h3>Option A Framing, Modes &amp; Enchants (<code>enchants.yml</code>)</h3>
-            <p>All native DCE items and Scrolls share the Option A frame configured in <code>DCEssentials/rarities.yml</code> (top rarity/category glyphs + 1 gradient header, bottom 1 gradient footer, rarity-matched item names, and zero duplicate stars).</p>
+            <p>All native DCE items and Scrolls share the Option A frame configured in <code>DCEssentials/rarities.yml</code> (top rarity/category glyphs + custom architectural dual-rail gradient font bar, bottom gradient font bar, rarity-matched item names, and zero duplicate stars).</p>
             <ul>
               <li><code>/tooltip [compact|expanded|toggle]</code> — Saves persistent setting to <code>dce_player_settings</code>.</li>
-              <li><strong>Vanilla Enchants &amp; Live Sync (3 per line):</strong> Managed via <code>DCEssentials/enchants.yml</code> (vanilla enchantments only). Levels &ge; cap highlight in <code>&amp;c</code>; lower levels render in <code>&amp;9</code>. Enchants are tracked via live PDC signature (<code>dce_ench_sig</code>) so Grindstones (<code>PrepareGrindstoneEvent</code>), Anvils, Enchanting Tables, book drag-and-drop, <code>/enchant</code>/<code>/enchants</code>/<code>/disenchant</code> commands, inventory sync, and outgoing packets automatically reflect actual enchantments.</li>
+              <li><strong>Custom Architectural Divider Font (<code>hr_cap_left</code> / <code>hr_seg</code> / <code>hr_center</code> / <code>hr_cap_right</code>):</strong> Replaces forced <code>&amp;l&amp;n&amp;m_</code> underscores with a crisp grayscale bitmap dual-rail + diamond clasp font in <code>lztooltips</code>, dynamically tinted across <code>divider_gradient</code> (<code>start</code> &rarr; <code>end</code> + <code>center</code>) and auto-width-matched to each item card (10–14 side segments).</li>
+              <li><strong>Hexagonal Composited Socket Frames (<code>socket_hex_empty</code> .. <code>socket_hex_mastery</code>):</strong> Uses 7 mathematically regular SDF pointy-top hexagons (<code>44&times;52</code> @ <code>22&times;26</code> GUI, styled after each rarity&rsquo;s <code>tooltip_style</code> frame including Legendary gold star-glints &amp; Mastery enchanted white sparkles) plus negative pixel offsets (<code>\uE220-\uE228</code>) to center full-size <code>14&times;14</code> vial sprites (including X-runed symmetric Mastery flasks) without ASCII brackets.</li>
+              <li><strong>Vanilla Enchants &amp; Live Sync (3 per line):</strong> Managed via <code>DCEssentials/enchants.yml</code> (vanilla enchantments only). Levels &ge; cap highlight in <code>&amp;c</code>; lower levels render in <code>&amp;9</code>. Enchants &amp; layout revisions are tracked via live PDC signatures (<code>dce_ench_sig</code> &amp; <code>dce_tt_layout</code>) so Grindstones, Anvils, Enchanting Tables, book drag-and-drop, commands, inventory sync, and outgoing packets automatically refresh items in-place.</li>
               <li><strong>Reward Book Support:</strong> Over-cap vanilla books (e.g. <code>sharpness: 6</code>) apply via Anvil &amp; drag-and-drop up to <code>enchants.yml</code> without unlocking over-cap levels in vanilla Enchanting Tables.</li>
-              <li><strong>Tooltip Styles (<code>tooltip_style</code>):</strong> Configured per rarity in <code>rarities.yml</code> (with <code>mastery</code> mapped to <code>lztooltips:artifact</code> and matching <code>mastery_*</code>/<code>artifact_*</code> sprites under <code>ItemsAdder/contents/lztooltips/resourcepack/assets/</code>). Live items auto-heal mismatched tooltip styles on inventory refresh and outgoing packets.</li>
-              <li><strong>Dynamic <code>↯</code> Costs:</strong> Ability costs written with <code>{mc:...}</code> dynamically display the viewer's Conduit/Keystone-discounted <code>↯</code> cost only inside their own inventory; drops, chests, AH, and trades show base cost.</li>
+              <li><strong>Tooltip Styles (<code>tooltip_style</code>):</strong> Configured per rarity in <code>rarities.yml</code> (with <code>mastery</code> mapped to <code>lztooltips:artifact</code> and matching <code>mastery_*</code>/<code>artifact_*</code> sprites under <code>ItemsAdder/contents/lztooltips/resourcepack/assets/</code>). Slot-specific category badges (<code>:lztooltips:amulet:</code>, <code>:lztooltips:cloak:</code>, <code>:lztooltips:gloves:</code>, <code>:lztooltips:keystone:</code>) render non-italic via <code>§r§f...§r</code> + Adventure Components; attuned Keystones dynamically append live state sprites (<code>CHARGED</code> / <code>LOW</code> / <code>OVERLOAD</code> / <code>PARKED</code>) and chromatic spectrum / thermal sprite bars. Live items auto-heal mismatched tooltip styles on inventory refresh and outgoing packets.</li>
+              <li><strong>Dynamic <code>↯</code> &amp; Aegis Integrity Stats:</strong> Ability costs written with <code>{mc:...}</code> dynamically display the viewer's Conduit/Keystone-discounted <code>↯</code> cost only inside their own inventory; <code>Aegis Shield</code> renders live <code>Integrity</code> bar telemetry directly inside the top Stats block above its small-caps tactical ability lines.</li>
+              <li><strong>Guild Bastion Hardware Category (<code>GUILDS</code>):</strong> All 13 Guild items (<code>Power Cable</code>, <code>Flex Repeater</code>, <code>Relay Cable</code>, Extractors, Turrets, Defense Blocks, <code>Breach Charge</code>, <code>Siege Turret</code>, reusable Tesseract-recharged <code>Aegis Shield</code>, and <code>EMP Beacon</code>) are registered as <code>version: 2</code> <code>DCEItem</code>s under <code>ItemCategory.GUILDS</code> with standardized small-caps triggers and Guild/Core unlock gates in <code>/guild armory</code>.</li>
+              <li><strong>Casino &amp; Club Autonomous Stage Equipment (<code>CASINO</code>) + 3D Item Models:</strong> Stored under <code>DCEssentials/items/casino/&lt;rarity&gt;/</code> with <strong>5 purely autonomous</strong>, non-interactable placeable nightclub fixtures (<code>Stage CO2 Smoke Jet</code>, <code>Stage Pyro Fireworks</code>, <code>Club Music Player</code>, <code>Sub-Bass Explosion Rig</code>, and <code>Sweeping Laser Array</code>). Right-Click any block to anchor the rotated 3D <code>ItemDisplay</code> (persisted in <code>Events/casino_dancefloor.yml</code>; Left-Click owner/staff pickup): placed hardware runs completely on its own, syncing beat loops, fog jets, zero-damage fireworks, fake music-drop explosions, RGB laser sweeps &amp; LED dance floor patterns with world time. <code>DCEItem</code>s support both <code>item_model</code> (<code>NamespacedKey</code> furniture models via <code>ItemMeta.setItemModel</code>) and <code>itemsadder_id</code> alongside an in-editor visual <strong>3D Model Picker</strong> (Slot 19 in <code>ItemEditorGUI</code>).</li>
               <li><code>/dce inspect</code> — Read-only GUI displaying the full expanded breakdown of your held item.</li>
             </ul>
           </div>
           <div class="box">
             <h3>All-in-One Tooltip Layout (<code>TooltipRenderer</code>)</h3>
             <div class="lore-preview">
+              <div style="color:#ffd700">┝━━━━━━━━━━◆━━━━━━━━━━┥</div>
               <div><span style="color:#fcd34d">⚡ Surge</span> ········ <span style="color:#fff">+12%</span></div>
               <div class="lore-sub">Stacking hit momentum &amp; attack speed burst</div>
               <div><span style="color:#3b82f6">🛡 Ward</span> ········· <span style="color:#fff">+25%</span></div>
               <div class="lore-sub">Reduces incoming physical &amp; projectile damage</div>
               <div>&nbsp;</div>
-              <div><span style="color:#555555">=</span> <span style="color:#a855f7">[</span>⬡<span style="color:#a855f7">]</span> <span style="color:#38bdf8">[</span>⬡<span style="color:#38bdf8">]</span> <span style="color:#64748b">[</span>⬡<span style="color:#64748b">]</span> <span style="color:#8b949e">(1 space gap, configurable brackets)</span></div>
+              <div><span style="color:#a855f7">⬢</span> <span style="color:#38bdf8">⬢</span> <span style="color:#52525e">⬢</span> <span style="color:#8b949e">(Bracket-free regular hex frames @ 26px + centered 14&times;14 glyphs, upper-spacer guarded)</span></div>
               <div>&nbsp;</div>
               <div><span style="color:#ff5555">Sharpness V</span>, <span style="color:#5555ff">Fire Aspect II</span>, <span style="color:#ff5555">Unbreaking III</span></div>
               <div>&nbsp;</div>
               <div><span style="color:#38bdf8">Cryo-Heatsink</span> | -35% Heat, +50% Cooling</div>
               <div><span style="color:#ffd700">Capacitor II</span>  | +100 Max 🗲</div>
-              <div class="lore-div">__________________________</div>
+              <div style="color:#ff5555">┝━━━━━━━━━━◆━━━━━━━━━━┥</div>
             </div>
           </div>
         </div>
@@ -193,6 +198,29 @@
             <thead><tr><th>Scroll ID</th><th>Rarity</th><th>Group</th><th>Target</th><th>Effect &amp; Mechanics</th></tr></thead>
             <tbody id="scrollsTableBody"></tbody>
           </table>
+        </div>
+      </section>
+
+      <section class="wiki-sec" id="sec-infusions">
+        <h2>Forge-Expanded Infusion Sockets (<code>SocketCapacityHelper</code>)</h2>
+        <div class="grid-2">
+          <div class="box">
+            <h3>Permanent PDC Capacity Expansion (<code>/forge</code>)</h3>
+            <ul>
+              <li><strong><code>dce_extra_sockets</code>:</strong> Unlocking sockets at The Tech Forge writes permanent expansion counts onto the item without replacing stats, enchants, or existing scrolls.</li>
+              <li><strong>Combat Sockets (Max <code>2</code>):</strong> Weapons &amp; Accessories can stack two distinct Combat Scrolls (e.g. Sovereign Bane Slayer + <code>chrono_slip</code> Breach evaluated concurrently by <code>EmperorCombatListener</code>).</li>
+              <li><strong>Skill Boon Sockets (Max <code>2</code>):</strong> Armor, Weapons, Tools &amp; Accessories can host two Skill Boon XP Scrolls stacked across <code>MasteryBoosterListener</code> and <code>StatAggregator</code>.</li>
+            </ul>
+          </div>
+          <div class="box">
+            <h3>Keystone Matrix &amp; Multi-Badge Tooltips</h3>
+            <ul>
+              <li><strong>Keystone Sockets (<code>+1</code>, Max <code>4</code>):</strong> Adds a 4th Infusion bay to Rare/Epic/Legendary Keystones, preserved when upgrading tiers via <code>/forge</code> and editable in <code>/keystone</code> Slots <code>20–23</code>.</li>
+              <li><strong>Cosmetic Glamour Socket (Max <code>1</code>):</strong> Adds a dedicated cosmetic skin badge onto eligible equipment.</li>
+              <li><strong>Live <code>TooltipRenderer</code>:</strong> Automatically renders all unlocked badges (<code>socket_combat_slots</code>, <code>socket_mastery_slots</code>, <code>socket_keystone_slots</code>) inside one clean horizontal bar.</li>
+              <li><strong>Sovereign Catalysts &amp; Anti-Inflation Salvage (<code>/forge salvage</code>):</strong> Slot <code>24</code> on the Forge Bays tab dismantles excess DCE gear, Keystones, or Scrolls into non-cash Forge catalysts (<code>tesseract_cube</code>, <code>chrono_ember</code>, <code>infusion_catalyst</code>, <code>void_tempered_alloy</code>, <code>sovereign_seal_fragment</code>) with Shift-Click protection for Legendary/Mastery items, feeding Sovereign Amulet/Cloak/Gloves synthesis in <code>forge.yml</code>.</li>
+            </ul>
+          </div>
         </div>
       </section>
     </article>

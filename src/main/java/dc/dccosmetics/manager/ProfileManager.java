@@ -111,6 +111,9 @@ public class ProfileManager {
                     keystoneProfile.setTier(dc.dcessentials.modules.teleportation.KeystoneTier.NONE);
                     teleManager.getPersistence().saveNow(keystoneProfile);
                 }
+                if (player.isOnline()) {
+                    dc.dcessentials.modules.teleportation.KeystoneLoreTokens.scheduleInventoryRefresh(player);
+                }
             });
         }
 

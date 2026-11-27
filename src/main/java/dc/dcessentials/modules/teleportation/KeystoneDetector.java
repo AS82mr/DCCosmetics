@@ -57,6 +57,21 @@ public class KeystoneDetector {
         return list.isEmpty() ? null : list.get(0);
     }
 
+    /**
+     * Effective Keystone socket capacity including permanent Forge Matrix unlocks (capped at 4).
+     */
+    public static int getEffectiveSocketCapacity(ItemStack item) {
+        if (item == null || item.getType().isAir()) return 0;
+        KeystoneTier tier = tierOf(item);
+        if (tier == KeystoneTier.NONE) return 0;
+        var mod = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getItemModule() : null;
+        dc.dcessentials.modules.items.model.DCEItem dce = (mod != null && mod.getItemRegistry() != null && mod.getItemRegistry().isDCEItem(item))
+                ? mod.getItemRegistry().getItem(mod.getItemRegistry().getItemId(item))
+                : null;
+        return dc.dcessentials.modules.items.util.SocketCapacityHelper.getEffectiveCapacity(
+                dce, item, dc.dcessentials.modules.items.scroll.ScrollType.KEYSTONE);
+    }
+
     public static void writeSocketedScrolls(ItemStack item, List<String> scrollIds) {
         if (item == null || item.getType().isAir()) return;
         ItemMeta meta = item.getItemMeta();

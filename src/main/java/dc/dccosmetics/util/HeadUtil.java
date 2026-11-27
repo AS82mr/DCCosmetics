@@ -21,14 +21,10 @@ public class HeadUtil {
         org.bukkit.inventory.meta.ItemMeta meta = item.getItemMeta();
         if (meta != null) {
             if (displayName != null) {
-                meta.setDisplayName(dc.dcessentials.core.util.ColorUtil.colorize(displayName));
+                meta.displayName(dc.dcessentials.core.util.ColorUtil.toItemComponent(displayName));
             }
             if (lore != null && !lore.isEmpty()) {
-                java.util.List<String> colored = new java.util.ArrayList<>(lore.size());
-                for (String l : lore) {
-                    colored.add(dc.dcessentials.core.util.ColorUtil.colorize(l));
-                }
-                meta.setLore(colored);
+                meta.lore(dc.dcessentials.core.util.ColorUtil.toItemLore(lore));
             }
             item.setItemMeta(meta);
         }

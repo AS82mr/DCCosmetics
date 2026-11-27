@@ -33,19 +33,19 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Keystone Item</th><th>Tier &amp; ID</th><th>Base Max 🗲</th><th>Sockets</th><th>Cost Reduction</th><th>Passive Cooling</th><th>Depleted Warp Heat</th></tr>
+              <tr><th>Keystone Item</th><th>Tier &amp; ID</th><th>Base Max 🗲</th><th>Sockets</th><th>Cost Reduction</th><th>Passive Cooling</th><th>Motor Tolerance</th><th>Depleted Warp Heat</th></tr>
             </thead>
             <tbody>
-              <tr><td>Unattuned</td><td><code>NONE</code></td><td><code>0</code> (Energy parked)</td><td><code>0</code></td><td><code>0%</code></td><td><code>1 / 30s</code></td><td><code>10–15 🔥</code> (Overdraw)</td></tr>
-              <tr><td><strong style="color:#38bdf8">Tesseract</strong></td><td><span class="tag blue">RARE</span> <code>tesseract</code></td><td><code>200 🗲</code></td><td><code>1</code> Slot</td><td><code>0%</code></td><td><code>1 / 30s</code></td><td>Base <code>4 🔥</code></td></tr>
-              <tr><td><strong style="color:#bc8cff">Chronolith</strong></td><td><span class="tag purple">EPIC</span> <code>chronolith</code></td><td><code>400 🗲</code></td><td><code>2</code> Slots</td><td><code>-15%</code></td><td><code>2 / 30s</code></td><td>Base <code>2 🔥</code></td></tr>
-              <tr><td><strong style="color:#fcd34d">Singularity</strong></td><td><span class="tag amber">LEGENDARY</span> <code>singularity</code></td><td><code>600 🗲</code></td><td><code>3</code> Slots</td><td><code>-30%</code></td><td><code>4 / 30s</code></td><td>Base <code>1 🔥</code></td></tr>
+              <tr><td>Unattuned</td><td><code>NONE</code></td><td><code>0</code> (Energy parked)</td><td><code>0</code></td><td><code>0%</code></td><td><code>1 / 30s</code></td><td><code>8</code> dashes (<code>0.8/s</code> cool)</td><td><code>10–15 🔥</code> (Overdraw)</td></tr>
+              <tr><td><strong style="color:#38bdf8">Tesseract</strong></td><td><span class="tag blue">RARE</span> <code>tesseract</code></td><td><code>200 🗲</code></td><td><code>1</code> Slot</td><td><code>0%</code></td><td><code>1 / 30s</code></td><td><code>10</code> dashes (<code>1.2/s</code> cool)</td><td>Base <code>4 🔥</code></td></tr>
+              <tr><td><strong style="color:#bc8cff">Chronolith</strong></td><td><span class="tag purple">EPIC</span> <code>chronolith</code></td><td><code>400 🗲</code></td><td><code>2</code> Slots</td><td><code>-15%</code></td><td><code>2 / 30s</code></td><td><code>12</code> dashes (<code>1.8/s</code> cool)</td><td>Base <code>2 🔥</code></td></tr>
+              <tr><td><strong style="color:#fcd34d">Singularity</strong></td><td><span class="tag amber">LEGENDARY</span> <code>singularity</code></td><td><code>600 🗲</code></td><td><code>3</code> Slots</td><td><code>-30%</code></td><td><code>4 / 30s</code></td><td><code>15</code> dashes (<code>2.8/s</code> cool)</td><td>Base <code>1 🔥</code></td></tr>
             </tbody>
           </table>
         </div>
         <div class="callout note">
-          <div class="callout-title">Non-Destructive Swaps &amp; Overflow Protection</div>
-          <p>Unequipping a Keystone never wipes your energy — it simply becomes "parked" until re-attuned. Downgrading to a lower tier or detaching a Capacitor scroll refunds any energy above the new capacity directly as physical <code>tesseract_cube</code> items.</p>
+          <div class="callout-title">Non-Destructive Swaps, Smart Preview Lore &amp; Overflow Protection</div>
+          <p>Unequipping a Keystone never wipes your energy — it simply becomes "parked" until re-attuned. Every Keystone item dynamically previews its own effective capacity (<code>tier base + item Capacitor scrolls + Clearance rank bonus</code>, capped at <code>800</code>) and displays whether another Keystone is already equipped in <code>/profile</code> (<strong>Shift+Right-Click</strong> swaps cleanly from your hotbar). Downgrading to a lower tier or detaching a Capacitor scroll refunds excess charges as physical <code>tesseract_cube</code> items.</p>
         </div>
       </section>
 
@@ -79,29 +79,30 @@
       </section>
 
       <section class="wiki-sec" id="sec-heat">
-        <h2>Thermodynamics, Unstable Heat &amp; Overload</h2>
+        <h2>Thermodynamics, Motor Strain &amp; Second Chance</h2>
         <div class="grid-3">
           <div class="box">
-            <h3>Unstable State (<code>80–99 🔥</code>)</h3>
+            <h3>Keystone Motor Overheat</h3>
             <ul>
-              <li>Emits soul-fire sparks and warns nearby players within 10 blocks at <code>85+</code>.</li>
-              <li>Applies safe spatial arrival jitter (<code>2–4 blocks</code>) on warps unless suppressed by an Epic/Legendary/Mastery Anchor scroll.</li>
-              <li>Applies <code>+15%</code> vulnerability against Emperor bosses, <code>SONIC_BOOM</code>, and Void damage.</li>
+              <li>Chaining rapid Void Warper dashes/abilities builds internal motor strain (<code>10</code> / <code>12</code> / <code>15</code> dashes across Rare → Legendary before overheating).</li>
+              <li>Reaching <code>80%</code> motor load warns that your Keystone is running hot; chaining beyond tolerance adds <code>+1 🔥</code> Timeline Heat per cast until you pause (<code>1.6s</code> spin-down) or touch Water / Powder Snow.</li>
+              <li>Higher tiers, Heatsink scrolls, and the <code>THERMAL</code> stat accelerate motor cooling.</li>
             </ul>
           </div>
           <div class="box">
-            <h3>Overload Lock (<code>100 🔥</code>)</h3>
+            <h3>Keystone Second Chance Rewind</h3>
             <ul>
-              <li>When Heat hits <code>100</code>, <strong>Overload</strong> triggers a <code>300s</code> Nexus Incursion sentinel encounter.</li>
-              <li>While overloaded, charged warps and active Keystone abilities are denied until Heat cools to <code>&le; 50 🔥</code> (free commands like <code>/spawn</code> &amp; <code>/warp</code> remain usable).</li>
+              <li>When taking fatal survival damage (excluding <code>/kill</code> or held Totems of Undying) with an attuned Keystone, <code>&ge;50 🗲</code> energy, and Heat <code>&lt; 80 🔥</code>:</li>
+              <li>Burns <code>50 🗲</code>, cancels the lethal blow at <code>2❤</code> with brief protection (plus void recall to last safe ground), and spikes Heat straight to <code>90 🔥</code> (Unstable).</li>
+              <li>Taking lethal damage while already overheated (<code>&ge; 80 🔥</code>) or empty causes a true death.</li>
             </ul>
           </div>
           <div class="box">
-            <h3>Cryo Cooling &amp; Shields</h3>
+            <h3>Unstable (<code>80–99 🔥</code>), Overload (<code>100 🔥</code>) &amp; Cryo</h3>
             <ul>
-              <li><strong>Cryo Immersion:</strong> Submerging in Water or Powder Snow cools <code>20 🔥</code> every 5 seconds.</li>
-              <li><strong><code>THERMAL</code> Stat &amp; Heatsinks:</strong> Reduce Heat accumulation by up to <code>60%</code> and speed up passive 30s cooling cycles.</li>
-              <li><strong>Newbie Shield:</strong> First 3 days grant <code>0</code> Heat on all Overdraw warps and abilities.</li>
+              <li><strong>Unstable:</strong> Soul-fire sparks, <code>2–4m</code> warp jitter, and <code>+15%</code> Boss/Sonic/Void damage taken.</li>
+              <li><strong>Overload (<code>100 🔥</code>):</strong> Spawns a <code>300s</code> Nexus Incursion sentinel &amp; locks charged warps/abilities until cooled to <code>&le; 50 🔥</code>.</li>
+              <li><strong>Cryo Cooling:</strong> Water/Powder Snow purges <code>20 🔥</code> + resets motor strain every 5s. First 3 days grant <code>0</code> warp Overdraw Heat.</li>
             </ul>
           </div>
         </div>
@@ -111,12 +112,12 @@
         <h2>Native <code>/keystone</code> Matrix GUI &amp; Multi-Socket Scrolls</h2>
         <div class="grid-2">
           <div class="box">
-            <h3>54-Slot <code>KeystoneMenu</code> Controls</h3>
+            <h3>54-Slot GemShop-Framed <code>KeystoneMenu</code></h3>
             <ul>
-              <li><strong>Slot 11:</strong> Attuned Keystone overview, effective capacity, and active scroll list.</li>
-              <li><strong>Slots 13–15:</strong> Live Energy bar (<code>🗲</code>), Microcharge buffer bar (<code>0–1,000↯</code>), and Heat stability/Overload gauge.</li>
-              <li><strong>Slots 20–22:</strong> Up to 3 Keystone Scroll socket slots (drop scroll from cursor to infuse, Shift-Click to detach &amp; refund). Duplicate mechanic families are rejected.</li>
-              <li><strong>Slots 28–34:</strong> Race-safe cube deposit (<code>+1</code>, <code>+10</code>, <code>All</code>, cursor deposit) and withdraw (<code>-1</code>, <code>-10</code>). Accepts both native <code>tesseract_cube</code> and legacy Energy Cubes.</li>
+              <li><strong>Slot 0 &amp; Slot 45:</strong> Slot <code>0</code> displays your attuned Keystone item, live state sprite (<code>CHARGED</code> / <code>LOW</code> / <code>OVERLOAD</code> / <code>PARKED</code>), capacity, efficiency, and active socket infusions; Slot <code>45</code> summarizes Energy, Microcharge buffer, and Heat telemetry across tabs; Slot <code>46</code> transitions directly back to <code>/profile</code>.</li>
+              <li><strong>Right Sidebar (Slots 17 / 26 / 35 / 44):</strong> Switch in-place between <strong>Energy Vault</strong> (<code>17</code>) and <strong>Scroll Infusion Bay</strong> (<code>26</code>) with a single active Lime indicator, or jump straight to <strong>Teleportation Visuals</strong> (<code>35</code>) and <strong>Mission Target</strong> (<code>44</code>).</li>
+              <li><strong>Energy Vault Tab:</strong> Slots <code>10–12</code> display the 3-digit Energy counter heads (<code>🗲</code> + chromatic <code>prog_bar</code>), Slot <code>14</code> shows the Microcharge Buffer (<code>0–1,000↯</code>), Slot <code>15</code> tracks Timeline Heat &amp; Overload shields, and Slots <code>28–33</code> provide synchronized Deposit (<code>+1</code>, <code>+10</code>, <code>All</code>, Cursor Injector) &amp; Withdraw (<code>-1</code>, <code>-10</code>) custom heads.</li>
+              <li><strong>Scroll Infusion Bay Tab:</strong> Slots <code>20–23</code> isolate up to <code>4</code> Keystone Scroll sockets (1–3 from Keystone Tier + 1 unlocked permanently via <code>/forge</code>) away from deposit buttons. Click with a Keystone Scroll to infuse/swap, or Shift-Click to detach &amp; refund. Duplicate mechanic families are rejected.</li>
               <li><strong>Hotbar Shortcut:</strong> Right-click a Tesseract Energy Cube in hand to feed <code>+1 🗲</code> (Shift+Right-Click feeds full stack up to capacity).</li>
             </ul>
           </div>
@@ -128,6 +129,29 @@
               <li><strong><code>KEYSTONE_CAPACITOR</code> (<code>ks_capacitor_*</code>):</strong> Increases effective max energy capacity by <code>+50</code> / <code>+100</code> / <code>+150 🗲</code> (never past 800).</li>
               <li><strong><code>KEYSTONE_ANCHOR</code> (<code>ks_anchor_*</code>):</strong> Negates Nether <code>2.0x</code> heat (Epic), suppresses unstable warp jitter (Legendary), and locks Heat at <code>99</code> to prevent Overload (Mastery).</li>
               <li><strong><code>KEYSTONE_RECLAIM</code> (<code>ks_reclaim_epic</code>):</strong> Refunds <code>40%</code> of charged <code>/tpa</code> costs directly back as Microcharges.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="wiki-sec" id="sec-forge">
+        <h2>The Tech Forge (<code>/forge</code>) &amp; Infusion Sockets</h2>
+        <div class="grid-2">
+          <div class="box">
+            <h3>Deterministic Timed Bays &amp; Fuel Acceleration</h3>
+            <ul>
+              <li><strong>3–5 Concurrent Forge Bays:</strong> Starts with <code>3</code> persistent bays (Bays <code>4</code> &amp; <code>5</code> unlock with Coins at <code>150,000</code> and <code>500,000</code>). Timers progress offline in SQL (<code>dce_forge_player</code>, <code>dce_forge_slots</code>).</li>
+              <li><strong>Zero Gambling:</strong> Recipes never fail or destroy staged gear. Cancelling an active bay refunds the serialized item, ingredients, and Coins in full.</li>
+              <li><strong>Tesseract Fuel Merging &amp; Authentic Previews:</strong> <code>/forge</code> navigation controls, bays, fuel boosters, and virtual socket-carving recipes use uniform verified custom cube heads (<code>GuiHeadCatalog</code>) with concise 1–2 word labels, while craftable Keystones, Weapons, Tools, Accessories, and Catalysts render their authentic <code>DCEItem</code> icons directly. Right-click or select a booster inside Tab 1 to shave time off active timers (up to recipe cap, default <code>75%</code>): Coal Fuel (<code>-10m</code>), Blaze Fuel (<code>-20m</code>), Core Pulse (<code>10 🗲</code> &rarr; <code>-1h</code>), Energy Cube (<code>-2h</code>).</li>
+              <li><strong>Physical Forge Station:</strong> Anvils, Blast Furnaces, and Smithing Tables near Kristoph in <code>spawn_main</code> open <code>/forge</code> directly and project spinning 3D <code>ItemDisplay</code> + <code>TextDisplay</code> holograms (<code>ForgeStationRenderer</code>).</li>
+            </ul>
+          </div>
+          <div class="box">
+            <h3>Keystone Upgrades &amp; Permanent Socket Etching</h3>
+            <ul>
+              <li><strong>Non-Destructive Keystone Evolution:</strong> Upgrading <em>Rare Tesseract &rarr; Epic Chronolith &rarr; Legendary Singularity</em> via <code>forge.yml</code> preserves all installed Keystone Scrolls, unlocked extra sockets, and Cosmetic tags.</li>
+              <li><strong>Permanent Extra Infusion Sockets (<code>SocketCapacityHelper</code>):</strong> Stage gear in Slot <code>0</code> inside <code>/forge</code> Infusions to permanently expand PDC capacity (<code>dce_extra_sockets</code>): Combat Scroll (Weapons/Accessories, max <code>2</code>), Skill Boon Scroll (Armor/Weapons/Tools/Accessories, max <code>2</code>), Keystone Matrix (<code>+1</code>, capped at <code>4</code>), and Cosmetic Glamour (max <code>1</code>).</li>
+              <li><strong>Catalysts &amp; Boss Counters:</strong> Seeds <code>chrono_ember</code>, <code>void_tempered_alloy</code>, and <code>infusion_catalyst</code> to craft <code>stasis_core</code>, <code>chrono_slip</code>, <code>chronon_pickaxe</code>, <code>void_sovereign_blade</code>, <code>sovereign_amulet</code>, and <code>chrono_forged_mace</code> while rewarding Clearance XP.</li>
             </ul>
           </div>
         </div>

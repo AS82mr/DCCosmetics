@@ -14,18 +14,31 @@ window.WIKI_DATA.PLACEHOLDERS_REGISTRY = [
   { ph: "%dragoncote_heat%", scope: "PAPI + TAB", returns: "0 – 100", audience: "player", desc: "Alias %dragoncote_keystone_heat% — current Timeline Heat (80+ Unstable, 100 Overload)." },
   { ph: "%dragoncote_overloaded%", scope: "PAPI", returns: "true / false", audience: "player", desc: "Alias %dragoncote_keystone_overloaded% — true until Heat cools to <= 50." },
   { ph: "%dragoncote_stability%", scope: "PAPI + TAB", returns: "Status label", audience: "player", desc: "Thermodynamic stability status label derived from Heat & Overload state." },
+  { ph: "%dragoncote_motor_pct%", scope: "PAPI", returns: "0 – 100", audience: "player", desc: "Keystone motor strain percentage toward the current tier's dash overheat tolerance (10 / 12 / 15)." },
+  { ph: "%dragoncote_motor_bar%", scope: "PAPI", returns: "Thermal glyph bar", audience: "player", desc: "10-segment thermal gradient bar showing current Keystone motor strain ratio." },
+  { ph: "%dragoncote_motor_tolerance%", scope: "PAPI", returns: "8 / 10 / 12 / 15", audience: "player", desc: "Chained dash capacity before the equipped Keystone motor begins adding +1 🔥 Heat." },
+  { ph: "%dragoncote_motor_overheating%", scope: "PAPI", returns: "true / false", audience: "player", desc: "true when Keystone motor strain reaches warning threshold (>=80% of tolerance)." },
+  { ph: "%dragoncote_second_chance_ready%", scope: "PAPI", returns: "true / false", audience: "player", desc: "true when Keystone Chrono-Rewind lethal hit protection is armed (attuned, >=50 🗲, and Heat < 80)." },
   { ph: "%dragoncote_keystone_efficiency%", scope: "PAPI", returns: "Efficiency text", audience: "player", desc: "Legacy alias %dragoncote_keystone_insulation% — tier ability/warp cost reduction." },
-  { ph: "%dragoncote_tooltip_mode%", scope: "PAPI", returns: "COMPACT / EXPANDED", audience: "player", desc: "Player's persistent item tooltip view setting (/tooltip or /profile slot 51)." },
+  { ph: "%dragoncote_tooltip_mode%", scope: "PAPI", returns: "COMPACT / EXPANDED", audience: "player", desc: "Player's persistent item tooltip view setting (/tooltip or /profile slot 24)." },
+  { ph: "%dragoncote_pv_unlocked%", scope: "PAPI", returns: "0 – 24", audience: "player", desc: "Number of Storage Vaults currently unlocked for the player." },
+  { ph: "%dragoncote_pv_max%", scope: "PAPI", returns: "24", audience: "player", desc: "Configured maximum Storage Vault capacity cap." },
+  { ph: "%dragoncote_pv_at_cap%", scope: "PAPI", returns: "true / false", audience: "player", desc: "Whether the player has already reached the Storage Vault cap (used by Storage Voucher preconditions)." },
+  { ph: "%dragoncote_cost_reduction%", scope: "PAPI", returns: "e.g. 45%", audience: "player", desc: "Combined Keystone warp & ability cost reduction (Tier + Conduit + Flux Scrolls, capped at 70%; _raw omits %)." },
+  { ph: "%dragoncote_heat_reduction%", scope: "PAPI", returns: "e.g. 35%", audience: "player", desc: "Combined Keystone Heat gain reduction (Thermal + Cryo-Coolant Scrolls, capped at 60%)." },
+  { ph: "%dragoncote_taming_level%", scope: "PAPI", returns: "Integer", audience: "player", desc: "Player's Taming Skill level bridging Companions & Battle Bond." },
+  { ph: "%dragoncote_skill_wisdom%", scope: "PAPI", returns: "Integer", audience: "player", desc: "Player's Skill Wisdom score across trained Skill lines." },
+  { ph: "%dragoncote_skill_multiplier%", scope: "PAPI", returns: "e.g. 1.25x", audience: "player", desc: "Player's active Global Skill XP multiplier." },
   { ph: "%dragoncote_shield_active%", scope: "PAPI", returns: "true / false", audience: "player", desc: "Whether Newbie Shield protection (default 3 days) is active." },
   { ph: "%dragoncote_shield_status%", scope: "PAPI", returns: "Formatted status", audience: "player", desc: "Remaining Newbie Shield time or status label." },
 
   // Stackable Stats (All 16)
-  { ph: "%dragoncote_stats_summary%", scope: "PAPI", returns: "Icon strip", audience: "player", desc: "Compact strip of all non-zero stats across all 7 StatSources (250ms cached)." },
+  { ph: "%dragoncote_stats_summary%", scope: "PAPI", returns: "Icon strip", audience: "player", desc: "Compact strip of all non-zero stats across all 8 StatSources (250ms cached)." },
   { ph: "%dragoncote_stat_<STAT>%", scope: "PAPI", returns: "Formatted value", audience: "player", desc: "Stacked total for any of the 16 stats: RESONANCE, SURGE, STASIS, CATALYST, EXECUTE, CLEAVE, SIPHON, WARD, BASTION, DEFLECT, AEGIS, PROSPERITY, TEMPO, REFINEMENT, CONDUIT, or THERMAL." },
   { ph: "%dragoncote_stat_raw_<STAT>%", scope: "PAPI", returns: "Double", audience: "player", desc: "Raw unformatted numeric total for math/scoreboards." },
   { ph: "%dragoncote_stat_icon_<STAT>%", scope: "PAPI", returns: "Glyph + color", audience: "player", desc: "Configured Unicode glyph and hex color for <STAT>." },
   { ph: "%dragoncote_stat_line_<STAT>%", scope: "PAPI", returns: "Formatted line", audience: "player", desc: "Icon, display name, and current stacked value." },
-  { ph: "%dragoncote_stat_source_<SOURCE>_<STAT>%", scope: "PAPI", returns: "Numeric string", audience: "admin", desc: "Contribution from one StatSource: MAIN_HAND, OFF_HAND, ARMOR, ACCESSORIES, KEYSTONE, ACTIVE_PET, or SCROLLS." },
+  { ph: "%dragoncote_stat_source_<SOURCE>_<STAT>%", scope: "PAPI", returns: "Numeric string", audience: "admin", desc: "Contribution from one StatSource: MAIN_HAND, OFF_HAND, ARMOR, ACCESSORIES, KEYSTONE, ACTIVE_PET, TAMING_BOND, or SCROLLS." },
 
   // DCEPets
   { ph: "%dragoncote_pet_active%", scope: "PAPI", returns: "true / false", audience: "player", desc: "Whether the player currently has a summoned companion." },
@@ -72,5 +85,35 @@ window.WIKI_DATA.PLACEHOLDERS_REGISTRY = [
   { ph: "%dragoncote_tpeffect_display%", scope: "PAPI", returns: "Colored Name", audience: "player", desc: "Formatted hex display name of the equipped teleportation effect (&7None when empty)." },
   { ph: "%dragoncote_tpeffect_rarity%", scope: "PAPI", returns: "Rarity / none", audience: "player", desc: "Rarity tier of the equipped teleportation effect (uncommon, rare, epic, legendary, mastery)." },
   { ph: "%dragoncote_rng_<metric>%", scope: "PAPI", returns: "RNG metric", audience: "player", desc: "RNG meter fields: rng_cat_<cat>_* and rng_drop_<cat>_<id>_* (name, chance, xp, goal, pct, progress, mult)." },
-  { ph: "%dragoncote_pity_<metric>%", scope: "PAPI", returns: "Pity metric", audience: "player", desc: "Pity meter fields (selected, xp, goal, pct, progress, mult)." }
+  { ph: "%dragoncote_pity_<metric>%", scope: "PAPI", returns: "Pity metric", audience: "player", desc: "Pity meter fields (selected, xp, goal, pct, progress, mult)." },
+
+  // Operative Clearance Leveling (Lv 1-500) & Convergence Luck
+  { ph: "%dragoncote_level%", scope: "PAPI + Profile + Webstats", returns: "Integer (1–500+)", audience: "player", desc: "Alias %dragoncote_clearance_level% — player's current Operative Clearance Level." },
+  { ph: "%dragoncote_level_colored%", scope: "PAPI + Profile", returns: "Colored Lv.N", audience: "player", desc: "Clearance Level colored by its 14-tier bracket palette (evolves every 35–40 levels)." },
+  { ph: "%dragoncote_level_title%", scope: "PAPI + Profile", returns: "Bracket tag", audience: "player", desc: "Formatted Clearance Bracket title (Recruit through Paradox Prestige). %dragoncote_level_title_raw% returns uncolored text." },
+  { ph: "%dragoncote_level_tag%", scope: "PAPI + Profile + Clearances", returns: "Glyph sprite", audience: "player", desc: "Non-italic ItemsAdder pixel rank-plate badge matching the player's current Clearance Bracket (tier_recruit through tier_paradox)." },
+  { ph: "%dragoncote_keystone_tag%", scope: "PAPI + Profile + Keystone", returns: "State sprite", audience: "player", desc: "Live functional ItemsAdder Keystone state sprite (CHARGED, LOW, OVERLOAD, or PARKED)." },
+  { ph: "%dragoncote_energy_bar%", scope: "PAPI + Profile + Keystone", returns: "Chromatic glyph bar", audience: "player", desc: "10-segment chromatic ItemsAdder sprite bar representing stored Tesseract Energy ratio." },
+  { ph: "%dragoncote_micro_bar%", scope: "PAPI + Profile + Keystone", returns: "Chromatic glyph bar", audience: "player", desc: "10-segment chromatic ItemsAdder sprite bar representing the 0–999 ↯ Microcharge buffer." },
+  { ph: "%dragoncote_heat_bar%", scope: "PAPI + Profile + Keystone", returns: "Thermal glyph bar", audience: "player", desc: "10-segment inverted thermal gradient sprite bar (Mint → Yellow → Red) representing Timeline Heat saturation." },
+  { ph: "%dragoncote_dc_xp%", scope: "PAPI", returns: "Integer", audience: "player", desc: "DC XP earned toward the current Clearance Level (%dragoncote_dc_xp_req% for next level requirement, %dragoncote_dc_xp_total% for lifetime total)." },
+  { ph: "%dragoncote_dc_xp_pct%", scope: "PAPI", returns: "Percentage", audience: "player", desc: "Formatted percentage progress toward the next Clearance Level." },
+  { ph: "%dragoncote_dc_xp_bar%", scope: "PAPI", returns: "Chromatic glyph bar", audience: "player", desc: "10-segment chromatic spectrum ItemsAdder sprite bar (Red → Orange → Yellow → Lime → Mint → Turquoise) representing Clearance Level progress." },
+  { ph: "%dragoncote_luck%", scope: "PAPI + Profile + Webstats", returns: "+X% (or %dragoncote_luck_raw%)", audience: "player", desc: "Combined Convergence Luck multiplier percentage from Clearance Level, Prosperity stat, and active Companion rarity." },
+
+  // The Tech Forge (/forge)
+  { ph: "%dragoncote_forge_active%", scope: "PAPI + HUD", returns: "Integer", audience: "player", desc: "Number of Forge bays currently crafting for the player." },
+  { ph: "%dragoncote_forge_ready%", scope: "PAPI + HUD", returns: "Integer", audience: "player", desc: "Number of completed Forge crafts awaiting claim." },
+  { ph: "%dragoncote_forge_bays%", scope: "PAPI + HUD", returns: "N/5", audience: "player", desc: "Unlocked Forge bay count out of 5." },
+  { ph: "%dragoncote_forge_total%", scope: "PAPI", returns: "Integer", audience: "player", desc: "Lifetime completed crafts claimed at The Tech Forge." },
+  { ph: "%dragoncote_forge_summary%", scope: "PAPI + TAB", returns: "Status badge", audience: "player", desc: "Compact Forge status badge (✓ N Ready, ⚒ N/M Forging, or ⚒ Idle)." },
+
+  // Frontier Bastions & Guild Siege (Phase 5)
+  { ph: "%dragoncote_siege_status%", scope: "PAPI + ClaimGUI", returns: "OPEN / FORTIFIED", audience: "player", desc: "Live global Frontier Siege Raid Window state." },
+  { ph: "%dragoncote_siege_countdown%", scope: "PAPI + ClaimGUI", returns: "Duration string", audience: "player", desc: "Time remaining until the next 4h Raid Window opens (or current window ends)." },
+  { ph: "%dragoncote_bastion_status%", scope: "PAPI + ClaimGUI", returns: "Core badge", audience: "player", desc: "Summary of the player guild's Core level and live HP." },
+  { ph: "%dragoncote_bastion_core_level%", scope: "PAPI", returns: "0–5", audience: "player", desc: "Guild Core Townhall tier (Lv 1–5, or 0 if no Bastion)." },
+  { ph: "%dragoncote_bastion_power%", scope: "PAPI", returns: "X/Y Ext | Z/W Tur", audience: "player", desc: "Powered Mini Extractors and Turrets connected to the Core via scifi_wire BFS." },
+  { ph: "%dragoncote_bastion_standing%", scope: "PAPI + ClaimGUI", returns: "Bastion label", audience: "player", desc: "Identifies the Bastion claim the player is currently standing in." },
+  { ph: "%dragoncote_bastion_claim_<id>%", scope: "PAPI + ClaimGUI", returns: "Claim badge", audience: "player", desc: "Resolves Bastion tier/HP status for a specific GriefPrevention claim ID." }
 ];

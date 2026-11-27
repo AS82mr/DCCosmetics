@@ -43,10 +43,26 @@ public class RngCombatListener implements Listener {
             );
         }
 
-        // Independent Pity Action (Combat Mobs utility drops)
+        // Independent Pity Action (Combat Mobs & Bosses)
         DCCosmetics.getInstance().getPityManager().processAction(killer, "combat_mobs");
+        if (isBoss(victim)) {
+            DCCosmetics.getInstance().getPityManager().processAction(killer, "bosses");
+            var dcXp = DCCosmetics.getInstance().getDcXpService();
+            if (dcXp != null) {
+                dcXp.incrementFeatCounter(killer, "rng_bosses_slain", 1,
+                        new int[]{1, 3, 5, 10, 25, 50, 100}, 75, "Boss Takedown");
+            }
+        }
 
         DCCosmetics.getInstance().getRngManager().getSecurity().cleanupEntity(victim);
+    }
+
+    private boolean isBoss(LivingEntity e) {
+        if (e instanceof Warden || e instanceof Wither || e instanceof EnderDragon || e instanceof ElderGuardian) {
+            return true;
+        }
+        String custom = e.getCustomName();
+        return custom != null && custom.contains("Emperor");
     }
 
     private static class MobReward {

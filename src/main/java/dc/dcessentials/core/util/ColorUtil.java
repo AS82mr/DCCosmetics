@@ -90,6 +90,12 @@ public final class ColorUtil {
         return SECTION_COMPONENT_SERIALIZER.deserialize(colorize(text));
     }
 
+    public static String stripPlain(String text) {
+        if (text == null || text.isEmpty()) return "";
+        String stripped = org.bukkit.ChatColor.stripColor(colorize(text));
+        return stripped != null ? stripped : "";
+    }
+
     /**
      * Parses text into an Adventure Component with italic formatting stripped and explicitly
      * disabled so Minecraft item names/lores never inherit default italic styling.
@@ -98,7 +104,8 @@ public final class ColorUtil {
         if (text == null || text.isEmpty()) {
             return Component.empty().decoration(TextDecoration.ITALIC, false);
         }
-        String noItalic = ITALIC_CODE_PATTERN.matcher(text).replaceAll("");
+        String resolvedGlyphs = dc.dcessentials.modules.items.util.FontImageUtil.replaceFontImages(text);
+        String noItalic = ITALIC_CODE_PATTERN.matcher(resolvedGlyphs).replaceAll("");
         return SECTION_COMPONENT_SERIALIZER.deserialize(colorize(noItalic))
                 .decoration(TextDecoration.ITALIC, false);
     }

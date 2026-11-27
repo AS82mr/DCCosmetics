@@ -391,17 +391,19 @@ public class NpcBehaviorController {
             return;
         }
 
-        // Keep ModelEngine facing movement vector & check if Citizens Navigator got stuck
+        // Keep ModelEngine facing movement vector & nudge smoothly across stairs/segments if Citizens A* stalls
         if (!npc.getNavigator().isNavigating()) {
             navigateToWaypoint(npc, profile, state, target);
         }
 
-        if (now - state.lastProgressCheckMs > 4000L) {
+        if (now - state.lastProgressCheckMs > 1800L) {
             Location cur = ent.getLocation();
-            if (state.lastCheckedLoc != null && state.lastCheckedLoc.distanceSquared(cur) < 0.25) {
-                // Nudged smoothly onto waypoint so it doesn't stall indefinitely on slabs/stairs
-                npc.teleport(target, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-                state.waypointIndex++;
+            if (state.lastCheckedLoc != null && state.lastCheckedLoc.distanceSquared(cur) < 0.20) {
+                dc.dcessentials.modules.npc.venue.NpcNavHelper.stepBriskToward(npc, target, 0.75);
+                if (now - state.lastProgressCheckMs > 6000L) {
+                    npc.teleport(target, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
+                    state.waypointIndex++;
+                }
             }
             state.lastProgressCheckMs = now;
             state.lastCheckedLoc = cur.clone();
@@ -410,12 +412,7 @@ public class NpcBehaviorController {
 
     private void navigateToWaypoint(NPC npc, NpcBehaviorProfile profile, RuntimeState state, Location target) {
         if (npc == null || target == null) return;
-        npc.getNavigator().getDefaultParameters()
-                .baseSpeed(0.95f)
-                .range(64.0f)
-                .avoidWater(false)
-                .useNewPathfinder(true);
-        npc.getNavigator().setTarget(target);
+        dc.dcessentials.modules.npc.venue.NpcNavHelper.navigateSegmented(npc, target, 1.0f);
         if (profile.isModelEngine()) {
             String walkAnim = resolveWalkAnimation(profile);
             if (walkAnim != null) {

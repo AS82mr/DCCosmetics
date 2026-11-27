@@ -187,9 +187,11 @@ window.WIKI_DATA.STATS_REGISTRY = [
 window.WIKI_DATA.STAT_SOURCES = [
   { id: "MAIN_HAND", label: "Main Hand", desc: "Held weapon or tool (scrolls, vouchers, unequipped keystones, armor, and pet tokens are ignored in main hand).", audience: "player" },
   { id: "OFF_HAND", label: "Offhand", desc: "Shields, totems, or items explicitly tagged OFF_HAND / ACCESSORY.", audience: "player" },
-  { id: "ARMOR", label: "Armor", desc: "Equipped Helmet, Chestplate, Leggings, and Boots.", audience: "player" },
+  { id: "ARMOR", label: "Armor", desc: "Equipped Helmet, Chestplate, Leggings, and Boots (including active 4/4 Set Bonuses).", audience: "player" },
   { id: "ACCESSORIES", label: "Accessories", desc: "Profile Column 2 slots: Amulet (20), Cloak (29), and Gloves (38).", audience: "player" },
   { id: "KEYSTONE", label: "Keystone", desc: "Equipped Keystone item in Profile slot 11.", audience: "player" },
   { id: "ACTIVE_PET", label: "Active Pet", desc: "Level-scaled passive stats contributed by your summoned companion.", audience: "player" },
-  { id: "SCROLLS", label: "Scrolls", desc: "Socketed augment bonuses attached to equipped gear and Keystones.", audience: "player" }
+  { id: "TAMING_BOND", label: "Taming Bond", desc: "Bidirectional SkillTaming bridge: Battle Bond adds +1% Surge & +1% Ward per level while a companion is summoned; Taming also boosts companion Skill Power & Cooldown Haste while companion XP trains Taming.", audience: "player" },
+  { id: "SCROLLS", label: "Scrolls", desc: "Socketed augment bonuses attached to equipped gear and Keystones.", audience: "player" },
+  { id: "CLEARANCE_LEVEL", label: "Clearance Level", desc: "Operative Clearance Leveling (Lv 1–500): grants +0.1 Max HP/lv, +0.1% Skill Wisdom/lv, +0.2% Convergence Luck/lv, +0.25% alternating Surge/Ward every 5 levels, +15 🗲 & -0.5% Keystone cost every 25 levels, and +1 Storage Vault (or 75 Gems at cap) every 50 levels.", audience: "player" }
 ];

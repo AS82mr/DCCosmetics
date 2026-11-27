@@ -1,7 +1,7 @@
 package dc.dcessentials.commands;
 
+import dc.dcessentials.modules.rng.gui.RngAdminGUI;
 import dc.dcessentials.modules.rng.gui.RngGUI;
-import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -16,17 +16,15 @@ public class RngCommand implements CommandExecutor {
             return true;
         }
 
-        if (Bukkit.getPluginManager().getPlugin("DeluxeMenus") != null) {
-            if (args.length >= 1) {
-                String cat = args[0].toLowerCase();
-                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "dm open rng_" + cat + " " + player.getName());
+        if (args.length >= 1 && (args[0].equalsIgnoreCase("admin") || args[0].equalsIgnoreCase("edit"))) {
+            if (player.hasPermission("dragoncote.admin") || player.hasPermission("dcessentials.admin")) {
+                RngAdminGUI.open(player, args.length >= 2 ? args[1] : null);
             } else {
-                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "dm open rng_hub " + player.getName());
+                dc.dcessentials.core.util.DCMessage.sendError(player, "You do not have permission to edit drop tables.");
             }
             return true;
         }
 
-        // Fallback to internal GUI
         String cat = args.length >= 1 ? args[0] : "general";
         RngGUI.open(player, cat);
         return true;

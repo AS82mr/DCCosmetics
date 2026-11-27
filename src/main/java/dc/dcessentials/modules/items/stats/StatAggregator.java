@@ -2,13 +2,20 @@ package dc.dcessentials.modules.items.stats;
 
 import dc.dccosmetics.DCCosmetics;
 import dc.dccosmetics.model.PlayerProfile;
+import dc.dcessentials.modules.items.listener.ScrollDragListener;
 import dc.dcessentials.modules.items.model.DCEItem;
 import dc.dcessentials.modules.items.model.ItemCategory;
 import dc.dcessentials.modules.items.model.ItemPerk;
 import dc.dcessentials.modules.items.model.ItemRegistry;
 import dc.dcessentials.modules.items.model.ItemSetBonus;
 import dc.dcessentials.modules.items.model.ItemStat;
+import dc.dcessentials.modules.items.scroll.ScrollModel;
+import dc.dcessentials.modules.items.scroll.ScrollRegistry;
 import dc.dcessentials.modules.pets.model.PetPerkEffectType;
+import dc.dcessentials.modules.teleportation.KeystoneDetector;
+import dc.dcessentials.modules.teleportation.KeystoneProfile;
+import dc.dcessentials.modules.teleportation.KeystoneTier;
+import dc.dcessentials.modules.teleportation.TeleportationManager;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -180,6 +187,26 @@ public class StatAggregator implements Listener {
                     }
                 }
             }
+            int bondLvl = petMgr.getTamingBattleBondLevel(player);
+            if (bondLvl > 0) {
+                double bondVal = bondLvl * 1.0;
+                map.get(ItemStat.SURGE).add(new StatSourceContribution("Taming Bond [Battle Bond Lv." + bondLvl + "]", bondVal));
+                map.get(ItemStat.WARD).add(new StatSourceContribution("Taming Bond [Battle Bond Lv." + bondLvl + "]", bondVal));
+            }
+        }
+
+        // Clearance Level passive Surge & Ward contributions
+        var dcXp = DCCosmetics.getInstance().getDcXpService();
+        if (dcXp != null) {
+            int lvl = dcXp.getLevel(player);
+            double cSurge = dcXp.getClearanceSurgeBonus(player);
+            double cWard = dcXp.getClearanceWardBonus(player);
+            if (cSurge > 0.0) {
+                map.get(ItemStat.SURGE).add(new StatSourceContribution("Clearance Level [Lv." + lvl + "]", cSurge));
+            }
+            if (cWard > 0.0) {
+                map.get(ItemStat.WARD).add(new StatSourceContribution("Clearance Level [Lv." + lvl + "]", cWard));
+            }
         }
 
         // Active 4/4 Armor Set Bonus STAT_* perks
@@ -285,7 +312,7 @@ public class StatAggregator implements Listener {
             }
         }
 
-        // 5. ACTIVE PET (Level-scaled stats from DCEPet module)
+        // 5. ACTIVE PET (Level-scaled stats from DCEPet module) & SkillTaming Battle Bond
         var petMgr = DCCosmetics.getInstance().getPetManager();
         if (petMgr != null) {
             Map<ItemStat, Double> petStats = petMgr.getActivePetStats(player);
@@ -293,6 +320,22 @@ public class StatAggregator implements Listener {
                 resonanceSources += mergeIntoSource(bySource.get(StatSource.ACTIVE_PET), petStats);
                 lowestResonanceCadence = updateLowestResonance(lowestResonanceCadence, petStats.getOrDefault(ItemStat.RESONANCE, 0.0));
             }
+            int bondLvl = petMgr.getTamingBattleBondLevel(player);
+            if (bondLvl > 0) {
+                EnumMap<ItemStat, Double> bondMap = bySource.get(StatSource.TAMING_BOND);
+                bondMap.put(ItemStat.SURGE, bondLvl * 1.0);
+                bondMap.put(ItemStat.WARD, bondLvl * 1.0);
+            }
+        }
+
+        // 5.5 CLEARANCE LEVEL PASSIVE COMBAT SCALING
+        var dcXp = DCCosmetics.getInstance().getDcXpService();
+        if (dcXp != null) {
+            double cSurge = dcXp.getClearanceSurgeBonus(player);
+            double cWard = dcXp.getClearanceWardBonus(player);
+            EnumMap<ItemStat, Double> clrMap = bySource.get(StatSource.CLEARANCE_LEVEL);
+            if (cSurge > 0.0) clrMap.put(ItemStat.SURGE, cSurge);
+            if (cWard > 0.0) clrMap.put(ItemStat.WARD, cWard);
         }
 
         // 6. Compute stacked totals across all sources (enforcing STAT_CAPS)
@@ -369,6 +412,146 @@ public class StatAggregator implements Listener {
                 petMgr.applySpeedPerkModifier(player);
             }
         } catch (Throwable ignored) {}
+    }
+
+    public record CostEfficiencyBreakdown(
+            double conduitPct,
+            int keystoneTierPct,
+            String keystoneTierName,
+            int scrollPct,
+            double clearancePct,
+            double rawTotalPct,
+            int capPct,
+            double effectivePct
+    ) {}
+
+    public record HeatResistanceBreakdown(
+            double thermalPct,
+            int scrollHeatPct,
+            int scrollCoolPct,
+            double memoryHeatPct,
+            int memoryShards,
+            boolean dimAnchor,
+            boolean phaseVent,
+            double rawHeatReductionPct,
+            double capPct,
+            double effectiveHeatReductionPct
+    ) {}
+
+    public record SkillBoonEntry(
+            String sourceSlot,
+            String itemName,
+            String skillId,
+            double xpBonusPct
+    ) {}
+
+    public CostEfficiencyBreakdown getCostEfficiencyBreakdown(Player player) {
+        if (player == null) {
+            return new CostEfficiencyBreakdown(0.0, 0, "None", 0, 0.0, 0.0, 70, 0.0);
+        }
+        double conduit = getTotalStat(player, ItemStat.CONDUIT);
+        int tierPct = 0;
+        String tierName = "Unattuned";
+        int scrollPct = 0;
+        int capPct = 70;
+
+        TeleportationManager tpMgr = DCCosmetics.getInstance().getTeleportationManager();
+        if (tpMgr != null) {
+            capPct = Math.max(1, tpMgr.getCostReductionCapPct());
+            KeystoneProfile kp = tpMgr.getProfile(player);
+            if (kp != null && kp.getTier() != null && kp.getTier() != KeystoneTier.NONE) {
+                tierPct = kp.getTier().getCostReductionPct();
+                tierName = kp.getTier().getDisplayName();
+            }
+            ItemStack equipped = tpMgr.getEquippedKeystoneItem(player);
+            scrollPct = KeystoneDetector.getScrollCostReductionPct(equipped);
+        }
+        var dcXp = DCCosmetics.getInstance().getDcXpService();
+        double clearancePct = dcXp != null ? dcXp.getClearanceCostReductionPct(player) : 0.0;
+
+        double raw = conduit + tierPct + scrollPct + clearancePct;
+        double eff = Math.min(capPct, raw);
+        return new CostEfficiencyBreakdown(conduit, tierPct, tierName, scrollPct, clearancePct, raw, capPct, eff);
+    }
+
+    public HeatResistanceBreakdown getHeatResistanceBreakdown(Player player) {
+        if (player == null) {
+            return new HeatResistanceBreakdown(0.0, 0, 0, 0.0, 0, false, false, 0.0, 60.0, 0.0);
+        }
+        double thermal = getTotalStat(player, ItemStat.THERMAL);
+        int scrollHeatPct = 0;
+        int scrollCoolPct = 0;
+        boolean dimAnchor = false;
+        boolean phaseVent = false;
+
+        TeleportationManager tpMgr = DCCosmetics.getInstance().getTeleportationManager();
+        if (tpMgr != null) {
+            ItemStack equipped = tpMgr.getEquippedKeystoneItem(player);
+            scrollHeatPct = KeystoneDetector.getScrollHeatReductionPct(equipped);
+            scrollCoolPct = KeystoneDetector.getScrollCooldownRatePct(equipped);
+            dimAnchor = KeystoneDetector.hasDimensionAnchor(equipped);
+            phaseVent = KeystoneDetector.hasPhaseVentAnchor(equipped);
+        }
+
+        int memoryShards = 0;
+        var npcEngine = DCCosmetics.getInstance().getNpcDialogueEngine();
+        if (npcEngine != null && npcEngine.getMemoryShardService() != null) {
+            memoryShards = Math.min(8, npcEngine.getMemoryShardService().getUnlockedCount(player));
+        }
+        double memoryHeatPct = memoryShards * 0.25;
+
+        double raw = thermal + scrollHeatPct + memoryHeatPct;
+        double capPct = 60.0;
+        double eff = Math.min(capPct, raw);
+        return new HeatResistanceBreakdown(thermal, scrollHeatPct, scrollCoolPct, memoryHeatPct, memoryShards, dimAnchor, phaseVent, raw, capPct, eff);
+    }
+
+    public List<SkillBoonEntry> getSkillBoonScrolls(Player player) {
+        if (player == null) return java.util.Collections.emptyList();
+        var itemMod = DCCosmetics.getInstance().getItemModule();
+        if (itemMod == null || itemMod.getScrollRegistry() == null) return java.util.Collections.emptyList();
+        ScrollRegistry scrollReg = itemMod.getScrollRegistry();
+
+        List<SkillBoonEntry> out = new ArrayList<>();
+        inspectSkillBoonSlot(out, scrollReg, "Main Hand", player.getInventory().getItemInMainHand());
+        inspectSkillBoonSlot(out, scrollReg, "Off-Hand", player.getInventory().getItemInOffHand());
+
+        String[] armorNames = {"Boots", "Leggings", "Chestplate", "Helmet"};
+        ItemStack[] armor = player.getInventory().getArmorContents();
+        if (armor != null) {
+            for (int i = armor.length - 1; i >= 0; i--) {
+                inspectSkillBoonSlot(out, scrollReg, armorNames[i], armor[i]);
+            }
+        }
+
+        var profileMgr = DCCosmetics.getInstance().getProfileManager();
+        if (profileMgr != null) {
+            PlayerProfile profile = profileMgr.getProfile(player);
+            if (profile != null) {
+                for (String slot : new String[]{"amulet", "cloak", "gloves", "keystone"}) {
+                    String capSlot = Character.toUpperCase(slot.charAt(0)) + slot.substring(1);
+                    inspectSkillBoonSlot(out, scrollReg, capSlot, profile.getEquipment(slot));
+                }
+            }
+        }
+        return out;
+    }
+
+    private void inspectSkillBoonSlot(List<SkillBoonEntry> out, ScrollRegistry scrollReg, String slotLabel, ItemStack item) {
+        if (item == null || item.getType().isAir() || !item.hasItemMeta()) return;
+        List<String> installed = dc.dcessentials.modules.items.util.SocketCapacityHelper.getInstalledScrollIds(
+                item, dc.dcessentials.modules.items.scroll.ScrollType.MASTERY);
+        for (String scrollId : installed) {
+            if (scrollId == null || scrollId.isBlank()) continue;
+            ScrollModel model = scrollReg.getScroll(scrollId);
+            if (model == null) continue;
+
+            String skillId = model.getMechanic("skill_id", "all");
+            Object multRaw = model.getMechanics().get("xp_multiplier");
+            double mult = multRaw instanceof Number n ? n.doubleValue() : 1.20;
+            double bonusPct = Math.max(0.0, (mult - 1.0) * 100.0);
+            out.add(new SkillBoonEntry(slotLabel, resolveItemLabel(item, slotLabel), skillId, bonusPct));
+        }
     }
 
     public List<ItemSetBonus> getActiveArmorSetBonuses(Player player) {
@@ -471,7 +654,8 @@ public class StatAggregator implements Listener {
                 && cat != ItemCategory.VOUCHER
                 && cat != ItemCategory.KEYSTONE
                 && cat != ItemCategory.PET
-                && cat != ItemCategory.ARMOR;
+                && cat != ItemCategory.ARMOR
+                && cat != ItemCategory.GUILDS;
     }
 
     private boolean isValidOffHandStatItem(ItemStack item) {

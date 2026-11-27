@@ -1,7 +1,7 @@
 package dc.dcessentials.commands;
 
+import dc.dcessentials.modules.pity.gui.PityAdminGUI;
 import dc.dcessentials.modules.pity.gui.PityGUI;
-import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -16,14 +16,16 @@ public class PityCommand implements CommandExecutor {
             return true;
         }
 
-        if (Bukkit.getPluginManager().getPlugin("DeluxeMenus") != null) {
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "dm open pity_hub " + player.getName());
+        if (args.length >= 1 && (args[0].equalsIgnoreCase("admin") || args[0].equalsIgnoreCase("edit"))) {
+            if (player.hasPermission("dragoncote.admin") || player.hasPermission("dcessentials.admin")) {
+                PityAdminGUI.open(player);
+            } else {
+                dc.dcessentials.core.util.DCMessage.sendError(player, "You do not have permission to edit pity tables.");
+            }
             return true;
         }
 
-        // Fallback to internal GUI
-        String cat = args.length >= 1 ? args[0] : "general";
-        PityGUI.open(player, cat);
+        PityGUI.open(player);
         return true;
     }
 }

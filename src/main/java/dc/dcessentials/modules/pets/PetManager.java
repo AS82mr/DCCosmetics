@@ -74,6 +74,7 @@ public class PetManager implements Listener {
     private final Map<UUID, LivingEntity> lockedTargets = new ConcurrentHashMap<>();
     private final Map<UUID, LivingEntity> lookTargets = new ConcurrentHashMap<>();
     private final Map<UUID, Map<String, Double>> skillXpBaselines = new ConcurrentHashMap<>();
+    private final Map<UUID, Double> pendingTamingXp = new ConcurrentHashMap<>();
     private final Map<UUID, Long> bloodlustUntilMap = new ConcurrentHashMap<>();
     private final Map<UUID, Long> minerAegisCooldownMap = new ConcurrentHashMap<>();
     private static final ThreadLocal<Boolean> POTION_EXTEND_GUARD = ThreadLocal.withInitial(() -> false);
@@ -190,6 +191,10 @@ public class PetManager implements Listener {
         if (doAuraTick) {
             for (Player online : Bukkit.getOnlinePlayers()) {
                 if (!online.isOnline()) continue;
+                Double flushedTaming = pendingTamingXp.remove(online.getUniqueId());
+                if (flushedTaming != null && flushedTaming > 0.01) {
+                    AdaptHook.giveTamingXpFromCompanion(online, flushedTaming);
+                }
                 PlayerPetData data = playerDataMap.get(online.getUniqueId());
                 tickPassivePerks(online, data);
             }
@@ -197,6 +202,12 @@ public class PetManager implements Listener {
     }
 
     private void tickPassivePerks(Player owner, PlayerPetData data) {
+        if (data != null && data.getActivePetId() != null) {
+            int tameRegenLvl = AdaptHook.getAdaptationLevel(owner, "taming", "tame-health-regeneration");
+            if (tameRegenLvl > 0) {
+                healIfHurt(owner, tameRegenLvl * 0.25);
+            }
+        }
         double regenAmount = getActivePerkValue(owner, PetPerkEffectType.ALLY_AURA_REGEN);
         if (regenAmount > 0.0) {
             healIfHurt(owner, regenAmount);
@@ -414,7 +425,15 @@ public class PetManager implements Listener {
         PetSpec spec = petRegistry.getPet(data.getActivePetId());
         if (spec == null) return;
         PlayerPetData.OwnedPetEntry entry = data.getPetEntry(spec.getId());
-        if (entry == null || entry.getLevel() >= spec.getMaxLevel()) return;
+        if (entry == null) return;
+
+        // Bidirectional SkillTaming bridge: companion XP earned feeds Adapt Taming skill even at pet max level.
+        double tamingXp = amount * 0.25;
+        if (tamingXp > 0.0) {
+            pendingTamingXp.merge(player.getUniqueId(), tamingXp, Double::sum);
+        }
+
+        if (entry.getLevel() >= spec.getMaxLevel()) return;
 
         int previousLevel = entry.getLevel();
         double newXp = entry.getXp() + amount;
@@ -464,8 +483,10 @@ public class PetManager implements Listener {
     }
 
     public double getEffectiveSkillCooldownMultiplier(Player player) {
-        double hastePct = Math.min(55.0, getActivePerkValue(player, PetPerkEffectType.SKILL_COOLDOWN_HASTE));
-        return Math.max(0.45, 1.0 - (hastePct / 100.0));
+        double perkHaste = getActivePerkValue(player, PetPerkEffectType.SKILL_COOLDOWN_HASTE);
+        double tamingHaste = Math.min(15.0, AdaptHook.getSkillLevel(player, "taming") * 0.30);
+        double hastePct = Math.min(60.0, perkHaste + tamingHaste);
+        return Math.max(0.40, 1.0 - (hastePct / 100.0));
     }
 
     public double getEffectiveSkillPowerMultiplier(Player player) {
@@ -474,7 +495,20 @@ public class PetManager implements Listener {
         if (heatSurge > 0.0 && isKeystoneHeatLow(player)) {
             powerPct += heatSurge;
         }
+        int tamingLvl = AdaptHook.getSkillLevel(player, "taming");
+        int tameDmgLvl = AdaptHook.getAdaptationLevel(player, "taming", "tame-damage");
+        powerPct += (tamingLvl * 0.5) + (tameDmgLvl * 4.0);
         return 1.0 + (powerPct / 100.0);
+    }
+
+    /**
+     * Returns the player's Battle Bond ("tame-battle-bond") adaptation level while an active companion is summoned.
+     */
+    public int getTamingBattleBondLevel(Player player) {
+        if (player == null) return 0;
+        PlayerPetData data = playerDataMap.get(player.getUniqueId());
+        if (data == null || data.getActivePetId() == null) return 0;
+        return AdaptHook.getAdaptationLevel(player, "taming", "tame-battle-bond");
     }
 
     public boolean isKeystoneHeatLow(Player player) {
@@ -911,6 +945,7 @@ public class PetManager implements Listener {
         lookTargets.remove(uuid);
         skillCooldownMap.remove(uuid);
         skillXpBaselines.remove(uuid);
+        pendingTamingXp.remove(uuid);
         bloodlustUntilMap.remove(uuid);
         minerAegisCooldownMap.remove(uuid);
         PlayerPetData data = playerDataMap.remove(uuid);

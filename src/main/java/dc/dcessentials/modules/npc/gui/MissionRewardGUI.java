@@ -59,8 +59,8 @@ public class MissionRewardGUI implements Listener {
         NpcStage stage = c.getStage(stageNum);
         if (stage == null) return;
 
-        // EXPLOIT FIX: Verify the player actually completed the stage objectives before allowing claim
-        if (!dialogueEngine.isStageCompleted(player, c.getId(), stageNum)) {
+        // EXPLOIT FIX: Verify the player actually completed the stage objectives (and physical action if any) before allowing claim
+        if (!dialogueEngine.isStageCompleted(player, c.getId(), stageNum) || !dialogueEngine.isStageActionDone(player, stage)) {
             DCMessage.sendError(player, "You have not completed Chapter #" + stageNum + " for " + c.getShortName() + " yet.");
             return;
         }
@@ -189,11 +189,9 @@ public class MissionRewardGUI implements Listener {
 
             player.closeInventory();
 
-            // 1. Give Cash
+            // 1. Give Cash cleanly (single Vault economy provider -> CMI fallback)
             if (stage.getCashReward() > 0) {
-                long amount = (long) stage.getCashReward();
-                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "cmi money give " + player.getName() + " " + amount);
-                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "eco give " + player.getName() + " " + amount);
+                dialogueEngine.giveMoney(player, (long) stage.getCashReward());
             }
 
             // 2. Give Item (with full-inventory overflow drop protection) or Execute Command
@@ -207,8 +205,8 @@ public class MissionRewardGUI implements Listener {
                 Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd);
             }
 
-            // 3. Give XP
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "dce givexp " + player.getName() + " 50");
+            // 3. Give XP cleanly via AdaptHook + Clearance watermark
+            dc.dcessentials.core.util.AdaptHook.giveXp(player, "all", 50.0);
 
             // 4. Record claimed state & advance timeline chapter
             dialogueEngine.markCashClaimed(player, c.getId(), claim.stageNum);
@@ -216,6 +214,10 @@ public class MissionRewardGUI implements Listener {
             dialogueEngine.markStageCompleted(player, c.getId(), claim.stageNum);
             int currentTimelineIdx = dialogueEngine.getPlayerTimelineIndex(player);
             dialogueEngine.setPlayerTimelineIndex(player, currentTimelineIdx + 1);
+            var dcXp = DCCosmetics.getInstance().getDcXpService();
+            if (dcXp != null) {
+                dcXp.syncPlayerWatermarks(player, true);
+            }
             dialogueEngine.saveQuestData();
 
             // 5. Celebration Audio & Safe Particles
@@ -314,6 +316,8 @@ public class MissionRewardGUI implements Listener {
                 } catch (Throwable ignored) {}
 
                 walker.spawn(startLoc);
+                DCCosmetics.getInstance().getSkinProcessor().verifyAndRefreshSpawnedSkin(
+                        walker, player.getWorld().getName(), c.getId(), java.util.Collections.singletonList(player));
                 DCCosmetics.getInstance().getNpcCanonManager().configureNpcOverhead(walker, c, player.getWorld().getName());
                 DCCosmetics.getInstance().getNpcCanonManager().applyEngineMode(walker, c);
                 if (c.getBehaviorProfile().isModelEngine() && DCCosmetics.getInstance().getNpcBehaviorController() != null) {
@@ -331,42 +335,71 @@ public class MissionRewardGUI implements Listener {
                     }
                 }
 
-                walker.getNavigator().getDefaultParameters()
-                        .baseSpeed(1.25f)
-                        .range(64.0f)
-                        .avoidWater(false)
-                        .useNewPathfinder(true);
-                walker.getNavigator().setTarget(finalWalkDest);
+                final double totalDist = (finalWalkDest.getWorld() != null && startLoc.getWorld() != null
+                        && finalWalkDest.getWorld().equals(startLoc.getWorld()))
+                        ? finalWalkDest.distance(startLoc) : 20.0;
+                final int maxTicks = Math.max(200, Math.min(720, (int) Math.ceil(totalDist * 7.5) + 100));
+
+                dc.dcessentials.modules.npc.venue.NpcNavHelper.navigateSegmented(walker, finalWalkDest, 1.28f);
                 DCMessage.sendInfo(player, "&#FFFFFF" + c.getShortName() + " &7is moving forward to the next objective.");
+
+                Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> {
+                    if (walker.isSpawned() && player.isOnline()) {
+                        DCCosmetics.getInstance().getSkinProcessor().verifyAndRefreshSpawnedSkin(
+                                walker, player.getWorld().getName(), c.getId(), java.util.Collections.singletonList(player));
+                    }
+                }, 2L);
 
                 new org.bukkit.scheduler.BukkitRunnable() {
                     int ticks = 0;
+                    Location lastPos = startLoc.clone();
+                    int stallCycles = 0;
+
                     @Override
                     public void run() {
-                        ticks += 5;
+                        ticks += 2;
                         if (!walker.isSpawned() || walker.getEntity() == null) {
                             cleanupWalker();
                             return;
                         }
 
                         Location cur = walker.getEntity().getLocation();
-                        double distSqToDest = cur.distanceSquared(finalWalkDest);
-                        double distSqFromStart = cur.distanceSquared(startLoc);
+                        double distSqToDest = cur.getWorld().equals(finalWalkDest.getWorld())
+                                ? cur.distanceSquared(finalWalkDest) : 0.0;
 
-                        // If Citizens pathfinder fails on stairs/slabs during warmup, manually step the entity toward target
-                        if (!walker.getNavigator().isNavigating() && distSqToDest > 4.0 && ticks < 120) {
-                            org.bukkit.util.Vector dir = finalWalkDest.toVector().subtract(cur.toVector());
-                            dir.setY(0);
-                            if (dir.lengthSquared() > 0.01) {
-                                dir.normalize().multiply(0.35);
-                                Location step = cur.clone().add(dir);
-                                step.setDirection(dir);
-                                walker.teleport(step, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-                            }
+                        // Re-verify skin lock every ~1.5s so crossing chunks on long walks never drops skin
+                        if (ticks % 30 == 0 && player.isOnline()) {
+                            DCCosmetics.getInstance().getSkinProcessor().verifyAndRefreshSpawnedSkin(
+                                    walker, player.getWorld().getName(), c.getId(), java.util.Collections.singletonList(player));
                         }
 
-                        // Only complete after 30 ticks (1.5s warmup) AND reaching destination, walking 16+ blocks, or 7s timeout
-                        boolean finished = ticks >= 30 && (distSqToDest <= 4.0 || distSqFromStart >= 256.0 || ticks >= 140);
+                        // Advance Citizens sub-target cleanly every 20 ticks or when approaching segment end
+                        if (!walker.getNavigator().isNavigating() && distSqToDest > 4.0) {
+                            dc.dcessentials.modules.npc.venue.NpcNavHelper.navigateSegmented(walker, finalWalkDest, 1.28f);
+                        } else if (ticks % 16 == 0 && distSqToDest > 25.0) {
+                            dc.dcessentials.modules.npc.venue.NpcNavHelper.navigateSegmented(walker, finalWalkDest, 1.28f);
+                        }
+
+                        // Monitor actual forward progress every 10 ticks (0.5s); brisk stair-aware step if A* stalls
+                        if (ticks % 10 == 0) {
+                            if (lastPos.getWorld() != null && cur.getWorld().equals(lastPos.getWorld())
+                                    && lastPos.distanceSquared(cur) < 0.09 && distSqToDest > 4.0) {
+                                stallCycles++;
+                            } else {
+                                stallCycles = 0;
+                            }
+                            lastPos = cur.clone();
+                        }
+
+                        if ((stallCycles >= 1 || !walker.getNavigator().isNavigating()) && distSqToDest > 4.0) {
+                            dc.dcessentials.modules.npc.venue.NpcNavHelper.stepBriskToward(walker, finalWalkDest, 0.44);
+                        }
+
+                        boolean playerOutOfView = totalDist > 38.0 && cur.distanceSquared(startLoc) >= 1024.0
+                                && (!player.isOnline() || !player.getWorld().equals(cur.getWorld())
+                                || player.getLocation().distanceSquared(cur) >= 900.0);
+
+                        boolean finished = ticks >= 24 && (distSqToDest <= 4.5 || playerOutOfView || ticks >= maxTicks);
                         if (finished) {
                             cleanupWalker();
                         }
@@ -386,7 +419,7 @@ public class MissionRewardGUI implements Listener {
                             dialogueEngine.updatePlayerNpcVisibility(player);
                         }
                     }
-                }.runTaskTimer(DCCosmetics.getInstance(), 5L, 5L);
+                }.runTaskTimer(DCCosmetics.getInstance(), 2L, 2L);
             } catch (Throwable t) {
                 if (player.isOnline()) {
                     dialogueEngine.updatePlayerNpcVisibility(player);

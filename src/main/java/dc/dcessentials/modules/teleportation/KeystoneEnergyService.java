@@ -33,7 +33,9 @@ public class KeystoneEnergyService {
         int base = profile.getTier().getMaxEnergy();
         ItemStack equipped = manager.getEquippedKeystoneItem(player);
         int bonus = KeystoneDetector.getScrollMaxEnergyBonus(equipped);
-        return Math.min(KeystoneProfile.ABSOLUTE_MAX_ENERGY, base + bonus);
+        var dcXp = DCCosmetics.getInstance().getDcXpService();
+        int clearanceBonus = dcXp != null ? dcXp.getClearanceMaxEnergyBonus(player) : 0;
+        return Math.min(KeystoneProfile.ABSOLUTE_MAX_ENERGY, base + bonus + clearanceBonus);
     }
 
     public double getConduitStat(Player player) {
@@ -62,8 +64,10 @@ public class KeystoneEnergyService {
         int tierPct = (profile != null && profile.getTier() != null) ? profile.getTier().getCostReductionPct() : 0;
         double conduit = getConduitStat(player);
         int scrollPct = KeystoneDetector.getScrollCostReductionPct(manager.getEquippedKeystoneItem(player));
+        var dcXp = DCCosmetics.getInstance().getDcXpService();
+        double clearancePct = dcXp != null ? dcXp.getClearanceCostReductionPct(player) : 0.0;
 
-        double totalReductionPct = Math.min(manager.getCostReductionCapPct(), tierPct + conduit + scrollPct);
+        double totalReductionPct = Math.min(manager.getCostReductionCapPct(), tierPct + conduit + scrollPct + clearancePct);
         return Math.max(1, (int) Math.round(baseCostMicro * (1.0 - (totalReductionPct / 100.0))));
     }
 
@@ -86,13 +90,98 @@ public class KeystoneEnergyService {
 
         double thermal = getThermalStat(player);
         int scrollHeatPct = KeystoneDetector.getScrollHeatReductionPct(equipped);
-        double totalHeatRedPct = Math.min(60.0, thermal + scrollHeatPct);
+        double memoryShardRedPct = 0.0;
+        var npcEngine = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getNpcDialogueEngine() : null;
+        if (npcEngine != null && npcEngine.getMemoryShardService() != null && player != null) {
+            memoryShardRedPct = Math.min(8, npcEngine.getMemoryShardService().getUnlockedCount(player)) * 0.25;
+        }
+        double totalHeatRedPct = Math.min(60.0, thermal + scrollHeatPct + memoryShardRedPct);
 
         return dimMult * (1.0 - (totalHeatRedPct / 100.0));
     }
 
     public boolean authorizeAbility(Player player) {
         return manager.getGate().authorizeAbility(player);
+    }
+
+    public record MotorStrainResult(
+            double strain,
+            double tolerance,
+            boolean nearOverheat,
+            boolean shouldWarn,
+            boolean overheated,
+            int heatAdded
+    ) {}
+
+    public double getEffectiveMotorCoolPerSec(Player player, KeystoneProfile profile) {
+        KeystoneTier tier = (profile != null && profile.getTier() != null) ? profile.getTier() : KeystoneTier.NONE;
+        ItemStack equipped = player != null ? manager.getEquippedKeystoneItem(player) : null;
+        int scrollCoolPct = KeystoneDetector.getScrollCooldownRatePct(equipped);
+        double thermal = getThermalStat(player);
+        double mult = 1.0 + Math.max(0.0, (scrollCoolPct + thermal) / 100.0);
+        return tier.getMotorCoolPerSec() * mult;
+    }
+
+    public void tickMotorCooling(Player player, KeystoneProfile profile) {
+        if (profile == null || profile.getMotorStrain() <= 0.0) return;
+        profile.decayMotorStrain(manager.getMotorCooldownDelayMs(), getEffectiveMotorCoolPerSec(player, profile));
+    }
+
+    /**
+     * Records continuous motor strain on rapid dashes/abilities.
+     * Normal paced movement keeps motor strain below tolerance; chaining past tier tolerance
+     * (10 / 12 / 15 dashes) warns first, then adds +1 Timeline Heat per dash while overheated.
+     */
+    public MotorStrainResult applyMotorStrain(Player player, double dashUnits) {
+        if (player == null || dashUnits <= 0.0) {
+            return new MotorStrainResult(0.0, 10.0, false, false, false, 0);
+        }
+        KeystoneProfile profile = manager.getProfile(player);
+        KeystoneTier tier = profile.getTier() != null ? profile.getTier() : KeystoneTier.NONE;
+        double tolerance = Math.max(1.0, tier.getMotorTolerance());
+        double coolPerSec = getEffectiveMotorCoolPerSec(player, profile);
+        double maxCap = tolerance + 1.0;
+
+        double prevStrain = profile.getMotorStrain();
+        double newStrain = profile.recordMotorCast(dashUnits, maxCap, manager.getMotorCooldownDelayMs(), coolPerSec);
+        double warnThreshold = tolerance * manager.getMotorWarningRatio();
+        boolean overheated = newStrain >= tolerance;
+        boolean nearOverheat = !overheated && newStrain >= warnThreshold;
+
+        int heatAdded = 0;
+        if (overheated) {
+            int delta = Math.max(1, manager.getMotorHeatPerOverheatDash());
+            int prevHeat = profile.getHeat();
+            int effClearBelow = manager.getEffectiveOverloadClearBelow(player);
+            profile.addHeat(delta, effClearBelow);
+            heatAdded = Math.max(0, profile.getHeat() - prevHeat);
+
+            player.playSound(player.getLocation(), Sound.BLOCK_FIRE_EXTINGUISH, 0.45f, 1.7f);
+            player.spawnParticle(Particle.FLAME, player.getLocation().add(0, 1.0, 0), 8, 0.25, 0.35, 0.25, 0.03);
+            if (profile.getHeat() >= 100) {
+                manager.checkNexusIncursion(player, profile);
+            }
+            KeystoneLoreTokens.scheduleInventoryRefresh(player);
+        }
+
+        long now = System.currentTimeMillis();
+        boolean crossedWarn = (prevStrain < warnThreshold && nearOverheat) || (prevStrain < tolerance && overheated);
+        boolean shouldWarn = false;
+        if (nearOverheat || overheated) {
+            if (crossedWarn || (now - profile.getLastMotorWarningMs() >= manager.getMotorWarningCooldownMs())) {
+                profile.setLastMotorWarningMs(now);
+                shouldWarn = true;
+            }
+        }
+
+        return new MotorStrainResult(newStrain, tolerance, nearOverheat, shouldWarn, overheated, heatAdded);
+    }
+
+    public boolean isSecondChanceReady(Player player, KeystoneProfile profile) {
+        if (player == null || profile == null || !manager.isSecondChanceEnabled()) return false;
+        if (profile.getTier() == null || profile.getTier() == KeystoneTier.NONE) return false;
+        if (profile.isOverloaded() || profile.getHeat() > manager.getSecondChanceMaxTriggerHeat()) return false;
+        return profile.usableEnergy() >= manager.getSecondChanceCostCharges();
     }
 
     public SpendResult spendVoidBounce(Player player) {
@@ -114,8 +203,10 @@ public class KeystoneEnergyService {
         int tierPct = (profile != null && profile.getTier() != null) ? profile.getTier().getCostReductionPct() : 0;
         double conduit = getConduitStat(player);
         int scrollPct = KeystoneDetector.getScrollCostReductionPct(manager.getEquippedKeystoneItem(player));
+        var dcXp = DCCosmetics.getInstance().getDcXpService();
+        double clearancePct = dcXp != null ? dcXp.getClearanceCostReductionPct(player) : 0.0;
 
-        double totalReductionPct = Math.min(manager.getCostReductionCapPct(), tierPct + conduit + scrollPct);
+        double totalReductionPct = Math.min(manager.getCostReductionCapPct(), tierPct + conduit + scrollPct + clearancePct);
         int effCharges = Math.max(1, (int) Math.round(baseCharges * (1.0 - (totalReductionPct / 100.0))));
         return effCharges * microPerCharge;
     }

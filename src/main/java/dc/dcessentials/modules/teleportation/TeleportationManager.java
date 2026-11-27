@@ -62,6 +62,20 @@ public class TeleportationManager {
     private int conduitRefundMicroMax = 100;
     private int conduitMaxRefundPerMinute = 400;
 
+    // Motor Overheat Engine (V2.1)
+    private long motorCooldownDelayMs = 1600L;
+    private double motorWarningRatio = 0.80;
+    private long motorWarningCooldownMs = 4000L;
+    private int motorHeatPerOverheatDash = 1;
+
+    // Keystone Second Chance Rewind (V2.1)
+    private boolean secondChanceEnabled = true;
+    private int secondChanceCostCharges = 50;
+    private int secondChanceHeatSpike = 90;
+    private int secondChanceMaxTriggerHeat = 79;
+    private double secondChanceRestoreHealth = 4.0;
+    private long secondChanceGraceMs = 1500L;
+
     private Set<String> freeCommands = Set.of("back", "spawn", "warp", "pwarp", "pw");
     private Set<String> chargedCommands = Set.of("home", "homes", "tpa", "tpahere", "tpaccept", "tpyes", "tp", "teleport", "rtp", "wild");
     private volatile boolean debugTeleportCauses = false;
@@ -138,6 +152,18 @@ public class TeleportationManager {
         this.conduitRefundMicroMax = cfg.getInt(prefix + "conduit.refund-micro.max", 100);
         this.conduitMaxRefundPerMinute = cfg.getInt(prefix + "conduit.max-refund-micro-per-minute", 400);
 
+        this.motorCooldownDelayMs = cfg.getLong(prefix + "motor.cooldown-delay-ms", 1600L);
+        this.motorWarningRatio = cfg.getDouble(prefix + "motor.warning-ratio", 0.80);
+        this.motorWarningCooldownMs = cfg.getLong(prefix + "motor.warning-cooldown-ms", 4000L);
+        this.motorHeatPerOverheatDash = cfg.getInt(prefix + "motor.heat-per-overheat-dash", 1);
+
+        this.secondChanceEnabled = cfg.getBoolean(prefix + "second-chance.enabled", true);
+        this.secondChanceCostCharges = cfg.getInt(prefix + "second-chance.cost-charges", 50);
+        this.secondChanceHeatSpike = cfg.getInt(prefix + "second-chance.heat-spike", 90);
+        this.secondChanceMaxTriggerHeat = cfg.getInt(prefix + "second-chance.max-trigger-heat", 79);
+        this.secondChanceRestoreHealth = cfg.getDouble(prefix + "second-chance.restore-health", 4.0);
+        this.secondChanceGraceMs = cfg.getLong(prefix + "second-chance.grace-ms", 1500L);
+
         List<String> freeList = cfg.getStringList(prefix + "teleportation-free");
         if (freeList.isEmpty()) freeList = cfg.getStringList("teleportation-free");
         if (freeList.isEmpty()) freeList = cfg.getStringList(prefix + "free-commands");
@@ -173,10 +199,12 @@ public class TeleportationManager {
         loadConfig();
         persistence.start(flushIntervalTicks);
 
-        // Thermodynamics loop: Immersion Cryo-cooling & Spatial Anomaly pulses
+        // Thermodynamics loop: Immersion Cryo-cooling, motor spin-down, safe ground recall & Spatial Anomaly pulses
         thermodynamicsTask = Bukkit.getScheduler().runTaskTimer(DCCosmetics.getInstance(), () -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 KeystoneProfile profile = getProfile(player);
+                energyService.tickMotorCooling(player, profile);
+                recordSafeGroundIfValid(player, profile);
                 if (profile.getHeat() <= 0) continue;
 
                 ItemStack equippedKeystone = getEquippedKeystoneItem(player);
@@ -191,10 +219,11 @@ public class TeleportationManager {
                     long now = System.currentTimeMillis();
                     if (now - profile.getLastCryoTime() >= cryoCooldownSeconds * 1000L) {
                         profile.setLastCryoTime(now);
+                        profile.resetMotorStrain();
                         profile.reduceHeat(cryoPurgeAmount, effClearBelow);
                         player.playSound(player.getLocation(), Sound.BLOCK_LAVA_EXTINGUISH, 0.8f, 1.2f);
                         player.spawnParticle(Particle.CLOUD, player.getLocation().add(0, 1, 0), 20, 0.3, 0.5, 0.3, 0.05);
-                        DCMessage.sendInfo(player, "Cryo-immersion purged &#FFFFFF-" + cryoPurgeAmount + " Heat&#BAE6FD! Current Heat: &#FFFFFF" + profile.getHeat() + "/100&#BAE6FD.");
+                        DCMessage.sendInfo(player, "Cryo-immersion purged &#FFFFFF-" + cryoPurgeAmount + " Heat &#BAE6FD& cooled Keystone motor! Heat: &#FFFFFF" + profile.getHeat() + "/100&#BAE6FD.");
                     }
                 }
 
@@ -566,10 +595,33 @@ public class TeleportationManager {
     public int getAbilityOverdrawHeat(int baseCostMicro) {
         return baseCostMicro >= sonicBoomCostMicro ? sonicBoomOverdrawHeat : voidBounceOverdrawHeat;
     }
+    private void recordSafeGroundIfValid(Player player, KeystoneProfile profile) {
+        if (player == null || !player.isOnline() || !player.isOnGround()) return;
+        Location loc = player.getLocation();
+        if (loc.getWorld() == null) return;
+        var feet = loc.getBlock();
+        var below = feet.getRelative(0, -1, 0);
+        if (!below.getType().isSolid() || below.isLiquid()) return;
+        String belowName = below.getType().name();
+        String feetName = feet.getType().name();
+        if (belowName.contains("MAGMA") || feetName.contains("LAVA") || feetName.contains("FIRE")) return;
+        profile.updateSafeGroundLocation(loc);
+    }
+
     public int getConduitRefundChanceCapPct() { return conduitRefundChanceCapPct; }
     public int getConduitRefundMicroMin() { return conduitRefundMicroMin; }
     public int getConduitRefundMicroMax() { return conduitRefundMicroMax; }
     public int getConduitMaxRefundPerMinute() { return conduitMaxRefundPerMinute; }
+    public long getMotorCooldownDelayMs() { return motorCooldownDelayMs; }
+    public double getMotorWarningRatio() { return motorWarningRatio; }
+    public long getMotorWarningCooldownMs() { return motorWarningCooldownMs; }
+    public int getMotorHeatPerOverheatDash() { return motorHeatPerOverheatDash; }
+    public boolean isSecondChanceEnabled() { return secondChanceEnabled; }
+    public int getSecondChanceCostCharges() { return secondChanceCostCharges; }
+    public int getSecondChanceHeatSpike() { return secondChanceHeatSpike; }
+    public int getSecondChanceMaxTriggerHeat() { return secondChanceMaxTriggerHeat; }
+    public double getSecondChanceRestoreHealth() { return secondChanceRestoreHealth; }
+    public long getSecondChanceGraceMs() { return secondChanceGraceMs; }
     public Set<String> getFreeCommands() { return freeCommands; }
     public Set<String> getChargedCommands() { return chargedCommands; }
     public boolean isDebugTeleportCauses() { return debugTeleportCauses; }

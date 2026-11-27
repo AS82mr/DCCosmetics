@@ -654,12 +654,8 @@ public class ItemTrackerManager implements Listener {
         dbSaveQueue.drainTo(batch);
         if (batch.isEmpty()) return;
 
-        String sql = "INSERT INTO dce_item_tracking (instance_uuid, item_id, user_uuid, user_name, location_type, world, x, y, z, vault_number, amount, last_seen) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-                "ON CONFLICT(instance_uuid) DO UPDATE SET " +
-                "user_uuid=excluded.user_uuid, user_name=excluded.user_name, location_type=excluded.location_type, " +
-                "world=excluded.world, x=excluded.x, y=excluded.y, z=excluded.z, vault_number=excluded.vault_number, " +
-                "amount=excluded.amount, last_seen=excluded.last_seen";
+        String sql = "REPLACE INTO dce_item_tracking (instance_uuid, item_id, user_uuid, user_name, location_type, world, x, y, z, vault_number, amount, last_seen) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
         try (java.sql.PreparedStatement ps = DCCosmetics.getInstance().getDatabaseManager().getConnection().prepareStatement(sql)) {
             for (ItemLocationRecord rec : batch) {

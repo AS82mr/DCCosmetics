@@ -109,11 +109,14 @@ public class NpcStageEditorGUI implements Listener {
                 lore.add("§8Internal ID: " + c.getId() + ":" + stage.getStageNumber());
                 lore.add("§7Prerequisite: §e" + stage.getRequires());
                 lore.add("§7Objective: §f" + stage.getObjective());
+                if (stage.hasPhysicalAction()) {
+                    lore.add("§7World Task: §b" + stage.getActionType().getDisplayName() + " §8(" + stage.getActionTarget() + " x" + stage.getActionCount() + ")");
+                }
                 lore.add("§7Next Target: §b" + (stage.getNextCharacterId() != null ? stage.getNextCharacterId() : "Arc Finale"));
                 lore.add("§f");
                 lore.add("§6§lRewards & Economics:");
                 lore.add("  §7Cash: §a$" + String.format("%.2f", stage.getCashReward()));
-                lore.add("  §7Mastery XP: §b+15 XP");
+                lore.add("  §7Global XP: §b+50 XP");
                 lore.add("  §7Reward Item: §f" + (stage.getRewardItemName() != null ? stage.getRewardItemName() : "None"));
                 lore.add("  §7Command: §e/" + (stage.getExecutionCommand() != null ? stage.getExecutionCommand() : "none"));
                 lore.add("§f");

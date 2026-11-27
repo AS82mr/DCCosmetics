@@ -3,6 +3,7 @@ package dc.dcessentials.modules.npc.command;
 import dc.dccosmetics.DCCosmetics;
 import dc.dcessentials.core.util.ColorUtil;
 import dc.dcessentials.core.util.DCMessage;
+import dc.dcessentials.modules.npc.MemoryShardService;
 import dc.dcessentials.modules.npc.NpcCanonManager;
 import dc.dcessentials.modules.npc.NpcDialogueEngine;
 import dc.dcessentials.modules.npc.NpcRegistry;
@@ -12,6 +13,7 @@ import dc.dcessentials.modules.npc.gui.NpcTrackerGUI;
 import dc.dcessentials.modules.npc.model.NpcCharacter;
 import dc.dcessentials.modules.npc.model.NpcStage;
 import dc.dcessentials.modules.npc.model.NpcZone;
+import dc.dcessentials.modules.npc.model.StageActionType;
 import dc.dcessentials.modules.npc.scene.SceneManager;
 import dc.dcessentials.modules.npc.util.DragoncoteColor;
 import net.citizensnpcs.api.CitizensAPI;
@@ -107,6 +109,8 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc skin <id> [local|url] &7- Reload character skin texture"));
                     sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc purge [all|live|test|cliff|scenes] &7- Cleanly wipe NPCs"));
                     sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc reset <player> &7- Reset player progression to Chapter 1"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc setaction <id> <stage> <type> [target] [count] [radius] &7- Bind world task"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc memory <list|give|grant|play> &7- Manage Corvus Memory Shards"));
                     sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc reload &7- Reload all configs, zones, and stages"));
                 }
                 sender.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
@@ -964,6 +968,361 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                 }
                 return true;
 
+            case "setaction":
+                if (!hasAdminPerm(sender)) {
+                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
+                    return true;
+                }
+                if (args.length < 4) {
+                    DCMessage.sendHelp(sender, "Usage: /" + label + " setaction <characterId> <stageNum> <type> [targetCsv] [count] [radius]");
+                    return true;
+                }
+                NpcCharacter cAct = registry.getCharacter(args[1].toLowerCase());
+                if (cAct == null) {
+                    DCMessage.sendError(sender, "Character not found: " + args[1]);
+                    return true;
+                }
+                try {
+                    int sNum = Integer.parseInt(args[2]);
+                    NpcStage stgAct = cAct.getStage(sNum);
+                    if (stgAct == null) {
+                        DCMessage.sendError(sender, "Stage " + sNum + " not found for " + cAct.getId() + ".");
+                        return true;
+                    }
+                    StageActionType actType = StageActionType.parse(args[3]);
+                    if (!args[3].equalsIgnoreCase("NONE") && actType == StageActionType.NONE) {
+                        String validTypes = Arrays.stream(StageActionType.values()).map(Enum::name).collect(Collectors.joining(", "));
+                        DCMessage.sendError(sender, "Unknown action type: " + args[3] + ". Valid: " + validTypes);
+                        return true;
+                    }
+                    String targetCsv = (actType == StageActionType.NONE) ? "none" : (args.length >= 5 ? args[4] : "ANY");
+                    int count = (actType == StageActionType.NONE) ? 1 : (args.length >= 6 ? Math.max(1, Integer.parseInt(args[5])) : 1);
+                    double radius = (actType == StageActionType.NONE) ? 24.0 : (args.length >= 7 ? Math.max(0.0, Double.parseDouble(args[6])) : stgAct.getActionRadius());
+
+                    stgAct.setActionType(actType);
+                    stgAct.setActionTarget(targetCsv);
+                    stgAct.setActionCount(count);
+                    stgAct.setActionRadius(radius);
+                    registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
+                    DCMessage.sendQuest(sender, "Bound world task for &#FFFFFF" + cAct.getShortName() + " Ch." + sNum
+                            + " &#F3E8FF→ &#FFFFFF" + actType.name() + " &#F3E8FF(target=" + stgAct.getActionTarget()
+                            + ", count=" + stgAct.getActionCount() + ", radius=" + (int) Math.round(stgAct.getActionRadius()) + "m)");
+                } catch (NumberFormatException e) {
+                    DCMessage.sendError(sender, "Invalid numeric parameter for stage, count, or radius.");
+                }
+                return true;
+
+            case "venue":
+                if (!hasAdminPerm(sender)) {
+                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
+                    return true;
+                }
+                if (args.length < 3) {
+                    DCMessage.sendHelp(sender, "Usage: /" + label + " venue <characterId> <club|stripclub|casino|vip_lounge|bar|lounge|off>");
+                    return true;
+                }
+                NpcCharacter cVen = registry.getCharacter(args[1].toLowerCase());
+                if (cVen == null) {
+                    DCMessage.sendError(sender, "Character not found: " + args[1]);
+                    return true;
+                }
+                dc.dcessentials.modules.npc.venue.VenueZoneType parsedZone =
+                        dc.dcessentials.modules.npc.venue.VenueZoneType.parse(args[2]);
+                if (parsedZone == null && !args[2].equalsIgnoreCase("off")
+                        && !args[2].equalsIgnoreCase("none") && !args[2].equalsIgnoreCase("clear")) {
+                    DCMessage.sendError(sender, "Unknown venue zone: &#FFFFFF" + args[2]
+                            + " &#FCA5A5(use club, stripclub, casino, vip_lounge, bar, lounge, or off)");
+                    return true;
+                }
+                cVen.setVenueZone(parsedZone != null ? parsedZone.name() : null);
+                registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
+                if (parsedZone == null) {
+                    DCMessage.sendGeneral(sender, "Cleared autonomous Venue AI role for &#FFFFFF" + cVen.getShortName() + "&#0CBF93.");
+                } else {
+                    DCMessage.sendGeneral(sender, "Bound &#FFFFFF" + cVen.getShortName()
+                            + " &#0CBF93to modular Venue AI zone &#EC4899" + parsedZone.displayName() + "&#0CBF93!");
+                }
+                return true;
+
+            case "memory":
+                if (!hasAdminPerm(sender)) {
+                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
+                    return true;
+                }
+                MemoryShardService shardSvc = dialogueEngine.getMemoryShardService();
+                if (shardSvc == null) {
+                    DCMessage.sendError(sender, "Memory Shard service is not active.");
+                    return true;
+                }
+                if (args.length < 2) {
+                    DCMessage.sendHelp(sender, "Usage: /" + label + " memory <list|give <player> <shardId>|grant <player> <shardId>|play [player] <shardId>>");
+                    return true;
+                }
+                String memSub = args[1].toLowerCase();
+                switch (memSub) {
+                    case "list":
+                        sender.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
+                        DCMessage.sendQuest(sender, "Corvus Childhood Memory Shards (" + shardSvc.getAllShards().size() + ")");
+                        for (MemoryShardService.MemoryShard sh : shardSvc.getAllShards()) {
+                            sender.sendMessage(ColorUtil.colorize("  &8• &#C084FC" + sh.id() + " &8- &#FFFFFF" + sh.title() + " &8(" + sh.audioTheme().name() + ")"));
+                        }
+                        sender.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
+                        return true;
+
+                    case "give": {
+                        if (args.length < 4) {
+                            DCMessage.sendHelp(sender, "Usage: /" + label + " memory give <player> <shardId>");
+                            return true;
+                        }
+                        Player target = Bukkit.getPlayer(args[2]);
+                        if (target == null) {
+                            DCMessage.sendError(sender, "Player not found: " + args[2]);
+                            return true;
+                        }
+                        String requestedShard = args[3];
+                        MemoryShardService.MemoryShard shard;
+                        if ("random".equalsIgnoreCase(requestedShard)) {
+                            List<MemoryShardService.MemoryShard> locked = new ArrayList<>();
+                            for (MemoryShardService.MemoryShard s : shardSvc.getAllShards()) {
+                                if (!dialogueEngine.isMemoryUnlocked(target, s.id())) {
+                                    locked.add(s);
+                                }
+                            }
+                            if (locked.isEmpty()) {
+                                var fm = DCCosmetics.getInstance().getForgeManager();
+                                if (fm != null) {
+                                    org.bukkit.inventory.ItemStack fallback = fm.createRecipeResultItem("chrono_ember", 2);
+                                    if (fallback != null) {
+                                        target.getInventory().addItem(fallback).values()
+                                                .forEach(rem -> target.getWorld().dropItemNaturally(target.getLocation(), rem));
+                                    }
+                                }
+                                DCMessage.sendInfo(target, "Memory Archive 8/8 complete — converted shard into &#FFFFFF2x Chrono Ember&#BAE6FD!");
+                                DCMessage.sendQuest(sender, "Player already has 8/8 Memory Shards; granted 2x Chrono Ember to &#FFFFFF" + target.getName() + "&#F3E8FF.");
+                                return true;
+                            }
+                            shard = locked.get(new java.util.Random().nextInt(locked.size()));
+                        } else {
+                            shard = shardSvc.getShard(requestedShard);
+                        }
+                        if (shard == null) {
+                            DCMessage.sendError(sender, "Unknown memory shard ID: " + requestedShard);
+                            return true;
+                        }
+                        org.bukkit.inventory.ItemStack item = shardSvc.createShardItem(shard.id());
+                        if (item != null) {
+                            Map<Integer, org.bukkit.inventory.ItemStack> leftover = target.getInventory().addItem(item);
+                            for (org.bukkit.inventory.ItemStack rem : leftover.values()) {
+                                target.getWorld().dropItemNaturally(target.getLocation(), rem);
+                            }
+                            DCMessage.sendQuest(sender, "Gave Memory Shard &#FFFFFF" + shard.title() + " &#F3E8FFto &#FFFFFF" + target.getName() + "&#F3E8FF.");
+                        }
+                        return true;
+                    }
+
+                    case "grant": {
+                        if (args.length < 4) {
+                            DCMessage.sendHelp(sender, "Usage: /" + label + " memory grant <player> <shardId>");
+                            return true;
+                        }
+                        Player target = Bukkit.getPlayer(args[2]);
+                        if (target == null) {
+                            DCMessage.sendError(sender, "Player not found: " + args[2]);
+                            return true;
+                        }
+                        String requestedShard = args[3];
+                        MemoryShardService.MemoryShard shard;
+                        if ("random".equalsIgnoreCase(requestedShard)) {
+                            List<MemoryShardService.MemoryShard> locked = new ArrayList<>();
+                            for (MemoryShardService.MemoryShard s : shardSvc.getAllShards()) {
+                                if (!dialogueEngine.isMemoryUnlocked(target, s.id())) {
+                                    locked.add(s);
+                                }
+                            }
+                            if (locked.isEmpty()) {
+                                var fm = DCCosmetics.getInstance().getForgeManager();
+                                if (fm != null) {
+                                    org.bukkit.inventory.ItemStack fallback = fm.createRecipeResultItem("chrono_ember", 2);
+                                    if (fallback != null) {
+                                        target.getInventory().addItem(fallback).values()
+                                                .forEach(rem -> target.getWorld().dropItemNaturally(target.getLocation(), rem));
+                                    }
+                                }
+                                DCMessage.sendInfo(target, "Memory Archive 8/8 complete — converted shard into &#FFFFFF2x Chrono Ember&#BAE6FD!");
+                                DCMessage.sendQuest(sender, "Player already has 8/8 Memory Shards; granted 2x Chrono Ember to &#FFFFFF" + target.getName() + "&#F3E8FF.");
+                                return true;
+                            }
+                            shard = locked.get(new java.util.Random().nextInt(locked.size()));
+                        } else {
+                            shard = shardSvc.getShard(requestedShard);
+                        }
+                        if (shard == null) {
+                            DCMessage.sendError(sender, "Unknown memory shard ID: " + requestedShard);
+                            return true;
+                        }
+                        boolean newly = shardSvc.unlockAndPlay(target, shard.id());
+                        DCMessage.sendQuest(sender, (newly ? "Unlocked & played" : "Replayed already-unlocked")
+                                + " memory &#FFFFFF" + shard.title() + " &#F3E8FFfor &#FFFFFF" + target.getName() + "&#F3E8FF.");
+                        return true;
+                    }
+
+                    case "play": {
+                        Player target;
+                        String shardId;
+                        if (args.length >= 4) {
+                            target = Bukkit.getPlayer(args[2]);
+                            shardId = args[3];
+                        } else if (args.length == 3 && sender instanceof Player pPlay) {
+                            target = pPlay;
+                            shardId = args[2];
+                        } else {
+                            DCMessage.sendHelp(sender, "Usage: /" + label + " memory play [player] <shardId>");
+                            return true;
+                        }
+                        if (target == null) {
+                            DCMessage.sendError(sender, "Player not found.");
+                            return true;
+                        }
+                        MemoryShardService.MemoryShard shard = shardSvc.getShard(shardId);
+                        if (shard == null) {
+                            DCMessage.sendError(sender, "Unknown memory shard ID: " + shardId);
+                            return true;
+                        }
+                        shardSvc.playSensoryFlash(target, shard);
+                        DCMessage.sendQuest(sender, "Triggered sensory audio flash &#FFFFFF" + shard.title() + " &#F3E8FFfor &#FFFFFF" + target.getName() + "&#F3E8FF.");
+                        return true;
+                    }
+
+                    default:
+                        DCMessage.sendHelp(sender, "Usage: /" + label + " memory <list|give|grant|play>");
+                        return true;
+                }
+
+            case "puzzle": {
+                var director = DCCosmetics.getInstance().getMemoryPuzzleDirector();
+                if (director == null) {
+                    DCMessage.sendError(sender, "MemoryPuzzleDirector is not active.");
+                    return true;
+                }
+                String pSub = (args.length >= 2) ? args[1].toLowerCase(Locale.ROOT) : "status";
+                if (pSub.equals("skip")) {
+                    if (!(sender instanceof Player pSkip)) {
+                        DCMessage.sendError(sender, "Only players can toggle their memory skip setting.");
+                        return true;
+                    }
+                    boolean skipOn = director.toggleSpeedrunSkip(pSkip);
+                    DCMessage.sendInfo(pSkip, "Memory Rift Speedrun Skip is now "
+                            + (skipOn ? "&#A3E635ENABLED" : "&#FCA5A5DISABLED") + "&#BAE6FD.");
+                    return true;
+                }
+                if (pSub.equals("status")) {
+                    Player target = (args.length >= 3 && hasAdminPerm(sender))
+                            ? Bukkit.getPlayer(args[2])
+                            : (sender instanceof Player p ? p : null);
+                    if (target == null) {
+                        DCMessage.sendError(sender, "Player not found.");
+                        return true;
+                    }
+                    sendPuzzleArchiveSummary(sender, director, target);
+                    return true;
+                }
+                if (pSub.equals("add") || pSub.equals("grant") || pSub.equals("remove") || pSub.equals("take")) {
+                    if (!hasAdminPerm(sender)) {
+                        DCMessage.sendError(sender, "You do not have permission to edit Memory Puzzle progress.");
+                        return true;
+                    }
+                    boolean isAdd = pSub.equals("add") || pSub.equals("grant");
+                    if (args.length < 4) {
+                        DCMessage.sendError(sender, "Usage: /" + label + " puzzle " + (isAdd ? "add" : "remove") + " <player> <1-8|key|all>");
+                        return true;
+                    }
+                    Player target = Bukkit.getPlayer(args[2]);
+                    if (target == null) {
+                        DCMessage.sendError(sender, "Player not found: " + args[2]);
+                        return true;
+                    }
+                    if (args[3].equalsIgnoreCase("all")) {
+                        if (isAdd) {
+                            int added = 0;
+                            for (var v : dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant.values()) {
+                                if (dialogueEngine.unlockMemory(target, v.getShardId())) added++;
+                            }
+                            DCMessage.sendQuest(sender, "Unlocked &#FFFFFF" + added + "&#F3E8FF new Memory Puzzle piece(s) for &#FFFFFF" + target.getName() + "&#F3E8FF.");
+                        } else {
+                            int cleared = dialogueEngine.resetMemories(target);
+                            DCMessage.sendQuest(sender, "Cleared &#FFFFFF" + cleared + "&#F3E8FF Memory Puzzle piece(s) from &#FFFFFF" + target.getName() + "&#F3E8FF.");
+                        }
+                        sendPuzzleArchiveSummary(sender, director, target);
+                        return true;
+                    }
+                    var variant = dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant.parse(args[3]);
+                    if (variant == null) {
+                        DCMessage.sendError(sender, "Unknown puzzle variant: " + args[3]);
+                        return true;
+                    }
+                    boolean changed = isAdd
+                            ? dialogueEngine.unlockMemory(target, variant.getShardId())
+                            : dialogueEngine.removeMemory(target, variant.getShardId());
+                    if (changed) {
+                        DCMessage.sendQuest(sender, (isAdd ? "Added " : "Removed ") + "&#FFFFFF" + variant.getTitle()
+                                + "&#F3E8FF (" + variant.getKey() + ") for &#FFFFFF" + target.getName() + "&#F3E8FF.");
+                    } else {
+                        DCMessage.sendWarning(sender, target.getName() + (isAdd ? " already has " : " does not have ") + variant.getTitle() + " unlocked.");
+                    }
+                    sendPuzzleArchiveSummary(sender, director, target);
+                    return true;
+                }
+                if (pSub.equals("reset") || pSub.equals("clear")) {
+                    if (!hasAdminPerm(sender)) {
+                        DCMessage.sendError(sender, "You do not have permission to reset Memory Puzzle progress.");
+                        return true;
+                    }
+                    Player target = (args.length >= 3) ? Bukkit.getPlayer(args[2]) : (sender instanceof Player p ? p : null);
+                    if (target == null) {
+                        DCMessage.sendError(sender, "Usage: /" + label + " puzzle reset <player>");
+                        return true;
+                    }
+                    int cleared = dialogueEngine.resetMemories(target);
+                    DCMessage.sendQuest(sender, "Reset &#FFFFFF" + cleared + "&#F3E8FF Memory Puzzle piece(s) for &#FFFFFF" + target.getName() + "&#F3E8FF.");
+                    sendPuzzleArchiveSummary(sender, director, target);
+                    return true;
+                }
+                if (pSub.equals("trigger") || pSub.equals("start") || pSub.equals("play")) {
+                    if (!hasAdminPerm(sender)) {
+                        DCMessage.sendError(sender, "You do not have permission to trigger Memory Puzzle Rifts.");
+                        return true;
+                    }
+                    Player target = (args.length >= 3) ? Bukkit.getPlayer(args[2]) : (sender instanceof Player p ? p : null);
+                    if (target == null) {
+                        DCMessage.sendError(sender, "Usage: /" + label + " puzzle trigger <player> [variant|next]");
+                        return true;
+                    }
+                    dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant variant = null;
+                    if (args.length >= 4 && !args[3].equalsIgnoreCase("next")) {
+                        variant = dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant.parse(args[3]);
+                        if (variant == null) {
+                            DCMessage.sendError(sender, "Unknown puzzle variant: " + args[3]);
+                            return true;
+                        }
+                    }
+                    boolean ok = director.startFlashback(
+                            Collections.singletonList(target),
+                            variant,
+                            dc.dcessentials.modules.boss.MemoryPuzzleDirector.TriggerSource.MANUAL_ECHO,
+                            24,
+                            null
+                    );
+                    if (ok) {
+                        DCMessage.sendQuest(sender, "Triggered B&W Memory Puzzle Rift for &#FFFFFF" + target.getName() + "&#F3E8FF.");
+                    } else {
+                        DCMessage.sendWarning(sender, target.getName() + " is already inside an active Memory Rift.");
+                    }
+                    return true;
+                }
+                DCMessage.sendHelp(sender, "Usage: /" + label + " puzzle <status|skip|trigger <player> [variant|next]|add <player> <1-8|key|all>|remove <player> <1-8|key|all>|reset <player>>");
+                return true;
+            }
+
             case "warpmenu":
             case "warpgui":
                 if (sender instanceof Player && warpMenuGUI != null) {
@@ -1210,13 +1569,13 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
             List<String> subs = new ArrayList<>();
             if (isAdmin) {
                 subs.addAll(Arrays.asList(
-                    "help", "list", "status", "setup", "canon", "purge", "fixnames", "refresh", "scene", "deco", "path", "wand", "editor", "edit", "track", "waypoint",
+                    "help", "list", "status", "setup", "canon", "purge", "fixnames", "refresh", "scene", "deco", "path", "venue", "wand", "editor", "edit", "track", "waypoint",
                     "warp", "warpmenu", "tp", "loc", "spawn", "remove", "despawn", "talk", "claim",
-                    "stages", "setreward", "setcmd", "setitem", "settitle", "setobj", "setdialogue", "setcomp",
+                    "stages", "setreward", "setcmd", "setitem", "settitle", "setobj", "setdialogue", "setcomp", "setaction", "memory", "puzzle",
                     "stage", "reset", "timeline", "gui", "admin", "skin", "audit", "reload"
                 ));
             } else {
-                subs.addAll(Arrays.asList("help", "track", "waypoint", "talk", "claim", "warp", "gui", "timeline"));
+                subs.addAll(Arrays.asList("help", "track", "waypoint", "talk", "claim", "warp", "gui", "timeline", "puzzle"));
             }
             return subs.stream().filter(s -> s.startsWith(args[0].toLowerCase())).collect(Collectors.toList());
         }
@@ -1285,10 +1644,23 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                 case "setobj":
                 case "setdialogue":
                 case "setcomp":
+                case "setaction":
+                case "venue":
                     return registry.getAllCharacters().stream()
                             .map(NpcCharacter::getId)
                             .filter(id -> id.startsWith(args[1].toLowerCase()))
                             .collect(Collectors.toList());
+
+                case "memory":
+                    return Arrays.asList("list", "give", "grant", "play").stream()
+                            .filter(s -> s.startsWith(args[1].toLowerCase()))
+                            .collect(Collectors.toList());
+
+                case "puzzle":
+                    List<String> pOpts = isAdmin
+                            ? Arrays.asList("status", "skip", "trigger", "add", "remove", "reset")
+                            : Arrays.asList("status", "skip");
+                    return pOpts.stream().filter(s -> s.startsWith(args[1].toLowerCase())).collect(Collectors.toList());
 
                 case "warp":
                     Set<String> warpOpts = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -1333,8 +1705,14 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                         .filter(s -> s.startsWith(args[2].toLowerCase()))
                         .collect(Collectors.toList());
             }
+            if (sub.equals("venue")) {
+                return Arrays.asList("club", "stripclub", "casino", "vip_lounge", "bar", "lounge", "off").stream()
+                        .filter(s -> s.startsWith(args[2].toLowerCase()))
+                        .collect(Collectors.toList());
+            }
             if (sub.equals("setreward") || sub.equals("setcmd") || sub.equals("setitem") ||
-                sub.equals("settitle") || sub.equals("setobj") || sub.equals("setdialogue") || sub.equals("setcomp")) {
+                sub.equals("settitle") || sub.equals("setobj") || sub.equals("setdialogue") ||
+                sub.equals("setcomp") || sub.equals("setaction")) {
                 NpcCharacter targetChar = registry.getCharacter(args[1].toLowerCase());
                 if (targetChar != null) {
                     return targetChar.getStages().keySet().stream()
@@ -1343,6 +1721,35 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                             .collect(Collectors.toList());
                 }
                 return Arrays.asList("1", "2", "3", "4", "5").stream().filter(s -> s.startsWith(args[2])).collect(Collectors.toList());
+            }
+            if (sub.equals("memory")) {
+                String mSub = args[1].toLowerCase();
+                if (mSub.equals("give") || mSub.equals("grant")) {
+                    return Bukkit.getOnlinePlayers().stream()
+                            .map(Player::getName)
+                            .filter(n -> n.toLowerCase().startsWith(args[2].toLowerCase()))
+                            .collect(Collectors.toList());
+                }
+                if (mSub.equals("play")) {
+                    List<String> opts = Bukkit.getOnlinePlayers().stream().map(Player::getName).collect(Collectors.toList());
+                    MemoryShardService svc = dialogueEngine.getMemoryShardService();
+                    if (svc != null) {
+                        svc.getAllShards().forEach(sh -> opts.add(sh.id()));
+                    }
+                    return opts.stream().filter(s -> s.toLowerCase().startsWith(args[2].toLowerCase())).collect(Collectors.toList());
+                }
+            }
+            if (sub.equals("puzzle") && isAdmin) {
+                String pSub = args[1].toLowerCase(Locale.ROOT);
+                if (pSub.equals("trigger") || pSub.equals("start") || pSub.equals("play")
+                        || pSub.equals("status") || pSub.equals("add") || pSub.equals("grant")
+                        || pSub.equals("remove") || pSub.equals("take")
+                        || pSub.equals("reset") || pSub.equals("clear")) {
+                    return Bukkit.getOnlinePlayers().stream()
+                            .map(Player::getName)
+                            .filter(n -> n.toLowerCase().startsWith(args[2].toLowerCase()))
+                            .collect(Collectors.toList());
+                }
             }
             if (sub.equals("claim")) {
                 return Arrays.asList("1", "2", "3", "4", "5").stream()
@@ -1367,7 +1774,57 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     .filter(s -> s.startsWith(args[3]))
                     .collect(Collectors.toList());
         }
+        if (args.length == 4 && args[0].equalsIgnoreCase("setaction")) {
+            return Arrays.stream(StageActionType.values())
+                    .map(Enum::name)
+                    .filter(s -> s.toLowerCase().startsWith(args[3].toLowerCase()))
+                    .collect(Collectors.toList());
+        }
+        if (args.length == 4 && args[0].equalsIgnoreCase("memory")) {
+            String mSub = args[1].toLowerCase();
+            if (mSub.equals("give") || mSub.equals("grant") || mSub.equals("play")) {
+                MemoryShardService svc = dialogueEngine.getMemoryShardService();
+                if (svc != null) {
+                    return svc.getAllShards().stream()
+                            .map(MemoryShardService.MemoryShard::id)
+                            .filter(id -> id.toLowerCase().startsWith(args[3].toLowerCase()))
+                            .collect(Collectors.toList());
+                }
+            }
+        }
+
+        if (args.length == 4 && args[0].equalsIgnoreCase("puzzle")) {
+            String pSub = args[1].toLowerCase(Locale.ROOT);
+            if (pSub.equals("trigger") || pSub.equals("start") || pSub.equals("play")
+                    || pSub.equals("add") || pSub.equals("grant")
+                    || pSub.equals("remove") || pSub.equals("take")) {
+                List<String> vOpts = new ArrayList<>();
+                if (pSub.equals("trigger") || pSub.equals("start") || pSub.equals("play")) {
+                    vOpts.add("next");
+                } else {
+                    vOpts.add("all");
+                }
+                Collections.addAll(vOpts, "1", "2", "3", "4", "5", "6", "7", "8");
+                for (dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant v : dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant.values()) {
+                    vOpts.add(v.getKey());
+                }
+                return vOpts.stream().filter(s -> s.startsWith(args[3].toLowerCase())).collect(Collectors.toList());
+            }
+        }
 
         return Collections.emptyList();
+    }
+
+    private void sendPuzzleArchiveSummary(CommandSender sender, dc.dcessentials.modules.boss.MemoryPuzzleDirector director, Player target) {
+        int unlockedCount = dialogueEngine.getMemoryShardService() != null
+                ? dialogueEngine.getMemoryShardService().getUnlockedCount(target)
+                : 0;
+        DCMessage.sendQuest(sender, "Corvus Memory Puzzle for &#FFFFFF" + target.getName()
+                + "&#F3E8FF: " + director.buildPuzzleStrip(target));
+        sender.sendMessage(ColorUtil.colorize("  &#C084FC┃ &7Archive Power: &#A3E635+"
+                + dc.dcessentials.modules.boss.MemoryPuzzleDirector.formatArchivePercent(unlockedCount * 0.5)
+                + "% Sovereign Pierce &8| &#38BDF8-"
+                + dc.dcessentials.modules.boss.MemoryPuzzleDirector.formatArchivePercent(unlockedCount * 0.25)
+                + "% Heat Gain"));
     }
 }

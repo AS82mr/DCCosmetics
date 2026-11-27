@@ -111,6 +111,38 @@ commands:
     description: Toggle between compact and expanded item tooltips.
     aliases: [tooltips, loreview]
     usage: /<command> [compact|expanded|toggle]
+  forge:
+    description: Open The Tech Forge to craft timed gear, upgrade Keystones, and unlock Infusion Sockets.
+    aliases: [dcforge, techforge]
+    usage: /<command> [keystones|infusions|gear|status|bays|reload]
+  siege:
+    description: Manage Frontier Guild Bastions, Raid Windows, Power Networks, and Core Upgrades.
+    aliases: [bastion, bastions, guildwar]
+    usage: /<command> [status|claim|upgrade|collect|shop|track|radar]
+  casinovip:
+    description: Manage VIP Casino Lounge access guards, knockback exit, passes, and Concierge UI.
+    aliases: [vipcasino, cvip]
+    usage: /<command> [test|setexit|give|grant|revoke|concierge|status|reload]
+  casinobutler:
+    description: Manage Casino & Club Butler stations, Dancers backstage doors, bells, stage poles, and menus.
+    aliases: [butler, vipbutler, cbutler]
+    usage: /<command> [setspawn|setdoor|setbell|setpole|scanpoles|shift|duet|delpole|poles|dancefloor|menu|list|remove|reload]
+  dancefloor:
+    description: Control the Nightclub LED Dance Floor, Crystal Disco Ball & Autonomous Club Stage Props.
+    aliases: [disco, clubfloor]
+    usage: /<command> [status|rebuild|mode|rush|props|clearprops|pause|resume|reload]
+  clubai:
+    description: Manage the modular Nightclub & Venue Patron AI crowd and bar/sofa schedules.
+    aliases: [nightclubai, cclubai]
+    usage: /<command> [status|scan|crowd|respawn|setskin|setentry|setkick|pause|resume|reload]
+  catwalk:
+    description: Manage the Marbella Supperclub Catwalk performers and runway lighting.
+    aliases: [supperclub, clubcatwalk]
+    usage: /<command> [status|next|pause|resume|reload]
+  laser:
+    description: Manage the Holographic Laser Defense Grid, Architect Wand, EMP triggers, and Enforcer hunts.
+    aliases: [lasers, lgate]
+    usage: /<command> [menu|wand|create|emp|toggle|glow|delete|copy|paste|applystyle|test|clean|tp|list|reload]
 
 permissions:
   dccosmetics.admin:
@@ -121,4 +153,7 @@ permissions:
     default: op
   dce.pet.admin:
     description: Allows administrative management of DCEPets companions.
+    default: op
+  laser.admin:
+    description: Allows administrative management of Holographic Laser Defense Gates.
     default: op

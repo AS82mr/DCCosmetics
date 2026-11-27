@@ -31,6 +31,7 @@ public class NpcCharacter {
     private String modelId;
     private final NpcBehaviorProfile behaviorProfile = new NpcBehaviorProfile();
     private String boundWarpAlias;
+    private String venueZone;
 
     private final List<String> companionSceneMobIds = new ArrayList<>();
     private final List<String> ambientLines = new ArrayList<>();
@@ -109,6 +110,9 @@ public class NpcCharacter {
 
     public String getBoundWarpAlias() { return boundWarpAlias; }
     public void setBoundWarpAlias(String boundWarpAlias) { this.boundWarpAlias = boundWarpAlias; }
+
+    public String getVenueZone() { return venueZone; }
+    public void setVenueZone(String venueZone) { this.venueZone = venueZone; }
 
     public Map<Integer, NpcStage> getStages() { return stages; }
     public void addStage(NpcStage stage) { stages.put(stage.getStageNumber(), stage); }

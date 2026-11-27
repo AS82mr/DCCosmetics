@@ -43,6 +43,7 @@ public class EmperorBossManager {
 
     private final DCCosmetics plugin;
     private final String arenaWorldName = "lowercity";
+    private final Set<UUID> rewardedBossEntities = ConcurrentHashMap.newKeySet();
     private final double arenaRadius = 80.0;
 
     private boolean active = false;
@@ -55,6 +56,7 @@ public class EmperorBossManager {
     private double angerScale = 1.0;
 
     private boolean manualOverride = false;
+    private boolean phase3FlashbackTriggered = false;
     private long lastHealPopupTime = 0L;
     private long lastHeartbeatSoundTime = 0L;
     private long lastSeenMillis = 0L;
@@ -133,6 +135,7 @@ public class EmperorBossManager {
             stripMythicBossBar(emperorEntity);
             updateEntityHealth(emperorEntity);
             updateArenaScaling(world);
+            checkPhase3FlashbackGate(emperorEntity);
 
             updateBossBarState();
             updateBossBarViewers();
@@ -159,6 +162,10 @@ public class EmperorBossManager {
 
     private void updateArenaScaling(World world) {
         if (emperorLocation == null || world == null) return;
+        // Preserve active fighter count & scaling while arena players are inside the Phase III spawn_bw Memory Rift
+        if (plugin.getMemoryPuzzleDirector() != null && plugin.getMemoryPuzzleDirector().isEmperorFlashbackActive()) {
+            return;
+        }
 
         double rSq = arenaRadius * arenaRadius;
         int nearbyCount = 0;
@@ -251,6 +258,7 @@ public class EmperorBossManager {
     public void onEmperorSpawn(Entity spawned) {
         if (!(spawned instanceof LivingEntity living) || living instanceof ArmorStand) return;
         this.manualOverride = false;
+        this.phase3FlashbackTriggered = false;
         this.emperorEntity = living;
         this.active = true;
         this.lastSeenMillis = System.currentTimeMillis();
@@ -269,6 +277,69 @@ public class EmperorBossManager {
         if (dead == null || isEmperorEntity(dead)) {
             deactivate();
         }
+    }
+
+    public void onEmperorKilled(LivingEntity dead, @org.jetbrains.annotations.Nullable Player killer) {
+        if (dead == null || !rewardedBossEntities.add(dead.getUniqueId())) {
+            return;
+        }
+        Set<Player> recipients = new LinkedHashSet<>(getArenaFighters());
+        if (killer != null && killer.isOnline()) {
+            recipients.add(killer);
+        }
+        if (plugin.getUnifiedLootService() != null && !recipients.isEmpty()) {
+            plugin.getUnifiedLootService().rewardEmperorFighters(recipients);
+        }
+    }
+
+    private void checkPhase3FlashbackGate(LivingEntity entity) {
+        if (phase3FlashbackTriggered || entity == null || entity.isDead()) return;
+        Set<String> tags = entity.getScoreboardTags();
+        if (tags.contains("reached_p3") || tags.contains("mask_broken") || tags.contains("phase3")) {
+            triggerPhase3Flashback();
+        }
+    }
+
+    public boolean triggerPhase3Flashback() {
+        if (phase3FlashbackTriggered) return false;
+        if (emperorEntity == null || !emperorEntity.isValid() || emperorEntity.isDead()) {
+            World w = Bukkit.getWorld(arenaWorldName);
+            if (w != null) emperorEntity = findEmperorEntity(w);
+        }
+        if (emperorEntity == null || !emperorEntity.isValid() || emperorEntity.isDead()) return false;
+
+        this.phase3FlashbackTriggered = true;
+        if (plugin.getMemoryPuzzleDirector() == null) return false;
+
+        List<Player> fighters = getArenaFighters();
+        if (fighters.isEmpty()) return false;
+        return plugin.getMemoryPuzzleDirector().triggerEmperorPhase3Flashback(emperorEntity, fighters);
+    }
+
+    public List<Player> getArenaFighters() {
+        List<Player> list = new ArrayList<>();
+        for (UUID uid : fightingPlayers) {
+            Player p = Bukkit.getPlayer(uid);
+            if (p != null && p.isOnline() && !p.isDead()) {
+                list.add(p);
+            }
+        }
+        if (list.isEmpty() && emperorLocation != null && emperorLocation.getWorld() != null) {
+            double rSq = arenaRadius * arenaRadius;
+            for (Player p : emperorLocation.getWorld().getPlayers()) {
+                if (p.getLocation().distanceSquared(emperorLocation) <= rSq) {
+                    list.add(p);
+                }
+            }
+        }
+        return list;
+    }
+
+    public boolean isFlashbackLockActive() {
+        if (emperorEntity != null && emperorEntity.getScoreboardTags().contains("emperor_dream_lock")) {
+            return true;
+        }
+        return plugin.getMemoryPuzzleDirector() != null && plugin.getMemoryPuzzleDirector().isEmperorFlashbackActive();
     }
 
     private void updateBossBarState() {
@@ -305,6 +376,7 @@ public class EmperorBossManager {
     public void deactivate() {
         boolean wasActive = this.active;
         this.active = false;
+        this.phase3FlashbackTriggered = false;
         this.emperorEntity = null;
         this.emperorLocation = null;
         this.angerScale = 1.0;
@@ -475,6 +547,11 @@ public class EmperorBossManager {
         if (player == null) return false;
         if (manualOverride) return true;
         if (!active || emperorLocation == null || emperorLocation.getWorld() == null) return false;
+        if (plugin.getMemoryPuzzleDirector() != null
+                && plugin.getMemoryPuzzleDirector().isEmperorFlashbackActive()
+                && plugin.getMemoryPuzzleDirector().isPlayerInFlashback(player)) {
+            return true;
+        }
         if (!player.getWorld().equals(emperorLocation.getWorld())) return false;
         return player.getLocation().distanceSquared(emperorLocation) <= (arenaRadius * arenaRadius);
     }

@@ -1,12 +1,15 @@
 package dc.dcessentials.core.gui;
 
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 
 /**
@@ -68,5 +71,17 @@ public class GuiGuardListener implements Listener {
         if (rawSlot >= topSize && !dceGui.allowBottomInventoryPickup()) {
             event.setCancelled(true);
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onInventoryClose(InventoryCloseEvent event) {
+        if (event.getPlayer() instanceof Player player && event.getReason() != InventoryCloseEvent.Reason.OPEN_NEW) {
+            GemShopGuiFrame.onInventoryClose(player);
+        }
+    }
+
+    @EventHandler
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        GemShopGuiFrame.resetHistory(event.getPlayer());
     }
 }

@@ -126,8 +126,10 @@ public class ItemRegistry {
         // 6. Pre-populate all standard vanilla base equipment templates
         ensureDefaultVanillaItemsRegistered();
 
-        // 7. Ensure Void Warper Wand template is registered and persisted
+        // 7. Ensure Void Warper Wand, Guild Bastion hardware & Casino Nightclub FX items are registered
         ensureVoidWarperRegistered();
+        ensureGuildItemsRegistered();
+        ensureCasinoItemsRegistered();
 
         // Clean up any stale legacy cosmetic files in items/
         File cosDir = new File(itemsDir, "cosmetic_scroll");
@@ -202,6 +204,7 @@ public class ItemRegistry {
             if (file.isDirectory()) {
                 loadDirectory(file);
             } else if (file.getName().endsWith(".yml") || file.getName().endsWith(".yaml")) {
+                if (file.getName().equalsIgnoreCase("scrolls.yml")) continue;
                 loadItemFromFile(file);
             }
         }
@@ -223,6 +226,8 @@ public class ItemRegistry {
             DCEItem item = new DCEItem(id, version, mat, name, rarity, category);
             item.setStars(config.getInt("stars", 0));
             if (config.contains("model_data")) item.setCustomModelData(config.getInt("model_data"));
+            if (config.contains("item_model")) item.setItemModel(config.getString("item_model"));
+            if (config.contains("itemsadder_id")) item.setItemsAdderId(config.getString("itemsadder_id"));
             if (config.contains("equipment_slot")) item.setEquipmentSlot(config.getString("equipment_slot"));
             if (config.contains("lore")) item.setCustomLore(config.getStringList("lore"));
             if (config.contains("executable_item_id")) item.setExecutableItemId(config.getString("executable_item_id"));
@@ -423,8 +428,152 @@ public class ItemRegistry {
         ));
         saveItem(keystone);
 
-        // 5. Void Warper Wand
+        // 5. Void Warper Wand, Guild Bastion Hardware & Casino Disco Props
         ensureVoidWarperRegistered();
+        ensureGuildItemsRegistered();
+        ensureCasinoItemsRegistered();
+    }
+
+    public void ensureCasinoItemsRegistered() {
+        purgeLegacyCasinoItems();
+        registerCasinoItem(
+                "club_smoke_machine",
+                3,
+                Material.PAPER,
+                "Stage CO2 Smoke Jet",
+                ItemRarity.EPIC,
+                4,
+                "myfurniture:nightclub_light",
+                List.of(
+                        "&8§m=§r &8ᴀᴜᴛᴏɴᴏᴍᴏᴜꜱ ᴄʟᴜʙ ɢᴇᴀʀ &8• &#38BDF8Passive FX",
+                        "&7┃ &#38BDF8&lCryo CO2 Sweeper: &r&7Place near the dance floor to",
+                        "&f┃ &7automatically blast rolling stage fog & Speed mist."
+                )
+        );
+        registerCasinoItem(
+                "club_pyro_mortar",
+                3,
+                Material.PAPER,
+                "Stage Pyro Fireworks",
+                ItemRarity.EPIC,
+                4,
+                "myfurniture:nightclub_mixer",
+                List.of(
+                        "&8§m=§r &8ᴀᴜᴛᴏɴᴏᴍᴏᴜꜱ ᴄʟᴜʙ ɢᴇᴀʀ &8• &#EC4899Passive FX",
+                        "&7┃ &#EC4899&lZero-Grief Pyro Mortar: &r&7Automatically launches synced",
+                        "&f┃ &7neon club fireworks overhead during drops & peak hours."
+                )
+        );
+        registerCasinoItem(
+                "club_music_deck",
+                3,
+                Material.PAPER,
+                "Club Music Player",
+                ItemRarity.MASTERY,
+                5,
+                "myfurniture:nightclub_dj_set",
+                List.of(
+                        "&8§m=§r &8ᴀᴜᴛᴏɴᴏᴍᴏᴜꜱ ᴄʟᴜʙ ɢᴇᴀʀ &8• &#A855F7Passive Audio & FX",
+                        "&7┃ &#A855F7&lAutonomous DJ Synth: &r&7Plays live electronic beat loops,",
+                        "&f┃ &7pulses EQ notes & conducts Laser Overdrive rushes."
+                )
+        );
+        registerCasinoItem(
+                "club_bass_cannon",
+                3,
+                Material.PAPER,
+                "Sub-Bass Explosion Rig",
+                ItemRarity.LEGENDARY,
+                5,
+                "myfurniture:nightclub_speaker",
+                List.of(
+                        "&8§m=§r &8ᴀᴜᴛᴏɴᴏᴍᴏᴜꜱ ᴄʟᴜʙ ɢᴇᴀʀ &8• &#EF4444Passive FX",
+                        "&7┃ &#EF4444&lSafe Bass Shockwave: &r&7Thumps sonic rings & triggers",
+                        "&f┃ &7zero-damage fake music-drop blasts & crowd bounces!"
+                )
+        );
+        registerCasinoItem(
+                "club_laser_prism",
+                3,
+                Material.PAPER,
+                "Sweeping Laser Array",
+                ItemRarity.MASTERY,
+                5,
+                "myfurniture:nightclub_ball_discotect",
+                List.of(
+                        "&8§m=§r &8ᴀᴜᴛᴏɴᴏᴍᴏᴜꜱ ᴄʟᴜʙ ɢᴇᴀʀ &8• &#FACC15Passive FX",
+                        "&7┃ &#FACC15&lMoving-Head RGB Lasers: &r&7Continuously sweeps dual prism",
+                        "&f┃ &7beams & cycles LED Dance Floor shows on its own."
+                )
+        );
+    }
+
+    private void purgeLegacyCasinoItems() {
+        List<String> legacyIds = List.of(
+                "disco_smoke_machine",
+                "bass_drop_pyro",
+                "vip_firework_launcher",
+                "prism_disco_wand",
+                "confetti_champagne_popper",
+                "dj_hypedrop_controller"
+        );
+        for (String oldId : legacyIds) {
+            removeItemSync(oldId);
+        }
+        File casinoRoot = new File(itemsDir, "casino");
+        if (casinoRoot.isDirectory()) {
+            deleteMatchingCasinoYamls(casinoRoot, new HashSet<>(legacyIds));
+        }
+    }
+
+    private void deleteMatchingCasinoYamls(File dir, Set<String> legacyIds) {
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File f : children) {
+            if (f.isDirectory()) {
+                deleteMatchingCasinoYamls(f, legacyIds);
+            } else if (f.getName().endsWith(".yml")) {
+                String stem = f.getName().substring(0, f.getName().length() - 4).toLowerCase(Locale.ROOT);
+                if (legacyIds.contains(stem)) {
+                    f.delete();
+                }
+            }
+        }
+    }
+
+    private void registerCasinoItem(String id, int version, Material mat, String displayName,
+                                    ItemRarity rarity, int stars, String itemModel, List<String> lore) {
+        DCEItem existing = items.get(id.toLowerCase(Locale.ROOT));
+        if (existing != null && existing.getVersion() >= version) return;
+        DCEItem item = new DCEItem(id, version, mat, displayName, rarity, ItemCategory.CASINO);
+        item.setStars(stars);
+        item.setItemModel(itemModel);
+        item.setCustomLore(lore);
+        saveItem(item);
+        putItemSync(id, item, "builtin:" + id, false);
+    }
+
+    public void ensureGuildItemsRegistered() {
+        final int guildItemVersion = 2;
+        for (dc.dcessentials.modules.guilds.model.BastionHardwareType hw : dc.dcessentials.modules.guilds.model.BastionHardwareType.values()) {
+            String dceId = hw.getDceItemId();
+            DCEItem existing = items.get(dceId.toLowerCase(Locale.ROOT));
+            if (existing != null && existing.getVersion() >= guildItemVersion) continue;
+
+            ItemStack iaStack = dc.dcessentials.modules.guilds.service.BastionManager.resolveItemsAdderStackStatic(hw.getItemsAdderId(), 1);
+            Material mat = (iaStack != null && !iaStack.getType().isAir()) ? iaStack.getType() : hw.getFallbackMaterial();
+            DCEItem item = new DCEItem(dceId, guildItemVersion, mat, hw.getShortName(), hw.getRarity(), ItemCategory.GUILDS);
+            item.setStars(Math.min(5, Math.max(1, hw.getMinCoreLevel() + 1)));
+            item.setCustomLore(hw.getLoreLines());
+            if (iaStack != null && iaStack.hasItemMeta() && iaStack.getItemMeta().hasCustomModelData()) {
+                item.setCustomModelData(iaStack.getItemMeta().getCustomModelData());
+            }
+            if (hw.getHeadTexture() != null && mat == Material.PLAYER_HEAD) {
+                item.setHeadTexture(hw.getHeadTexture());
+            }
+            saveItem(item);
+            putItemSync(dceId, item, "builtin:" + dceId, false);
+        }
     }
 
     public void ensureVoidWarperRegistered() {
@@ -569,6 +718,8 @@ public class ItemRegistry {
         );
         copy.setStars(original.getStars());
         copy.setCustomModelData(original.getCustomModelData());
+        copy.setItemModel(original.getItemModel());
+        copy.setItemsAdderId(original.getItemsAdderId());
         copy.setEquipmentSlot(original.getEquipmentSlot());
         copy.setCustomLore(original.getCustomLore());
         copy.setExecutableItemId(original.getExecutableItemId());
@@ -718,6 +869,8 @@ public class ItemRegistry {
         config.set("stars", item.getStars());
 
         if (item.getCustomModelData() != null) config.set("model_data", item.getCustomModelData());
+        if (item.getItemModel() != null) config.set("item_model", item.getItemModel());
+        if (item.getItemsAdderId() != null) config.set("itemsadder_id", item.getItemsAdderId());
         if (item.getEquipmentSlot() != null) config.set("equipment_slot", item.getEquipmentSlot());
         if (!item.getCustomLore().isEmpty()) config.set("lore", item.getCustomLore());
         if (item.getExecutableItemId() != null) config.set("executable_item_id", item.getExecutableItemId());
@@ -905,19 +1058,38 @@ public class ItemRegistry {
         }
 
         ItemStack stack = null;
-        if (dceItem.getExecutableItemId() != null && ExecutableItemsHook.isAvailable()) {
+        dc.dcessentials.modules.guilds.model.BastionHardwareType guildHw =
+                dceItem.getCategory() == ItemCategory.GUILDS
+                        ? dc.dcessentials.modules.guilds.model.BastionHardwareType.fromDceItemId(dceItem.getId())
+                        : null;
+        if (guildHw != null && guildHw.getItemsAdderId() != null) {
+            stack = dc.dcessentials.modules.guilds.service.BastionManager.resolveItemsAdderStackStatic(
+                    guildHw.getItemsAdderId(), Math.max(1, amount));
+        }
+        if (stack == null && dceItem.getItemsAdderId() != null) {
+            stack = dc.dcessentials.modules.guilds.service.BastionManager.resolveItemsAdderStackStatic(
+                    dceItem.getItemsAdderId(), Math.max(1, amount));
+        }
+        if (stack == null && dceItem.getExecutableItemId() != null && ExecutableItemsHook.isAvailable()) {
             stack = ExecutableItemsHook.buildExecutableItem(dceItem.getExecutableItemId(), amount);
         }
         if (stack == null && dceItem.getTemplate() != null) {
             stack = dceItem.getTemplate().clone();
             stack.setAmount(Math.max(1, amount));
         }
-        if (stack == null && dceItem.getMaterial() == Material.PLAYER_HEAD && dceItem.getHeadTexture() != null && !dceItem.getHeadTexture().isEmpty()) {
-            stack = dc.dccosmetics.util.HeadUtil.getCustomHead(dceItem.getHeadTexture());
-            stack.setAmount(Math.max(1, amount));
-        }
         if (stack == null) {
             stack = new ItemStack(dceItem.getMaterial(), Math.max(1, amount));
+        }
+        if (guildHw == null && dceItem.getItemsAdderId() == null && stack.getType() != dceItem.getMaterial()) {
+            stack.setType(dceItem.getMaterial());
+        }
+        if (dceItem.getMaterial() == Material.PLAYER_HEAD && dceItem.getHeadTexture() != null && !dceItem.getHeadTexture().isEmpty()) {
+            ItemStack freshHead = dc.dccosmetics.util.HeadUtil.getCustomHead(dceItem.getHeadTexture());
+            if (freshHead != null && freshHead.getItemMeta() instanceof org.bukkit.inventory.meta.SkullMeta freshSkull
+                    && stack.getItemMeta() instanceof org.bukkit.inventory.meta.SkullMeta targetSkull) {
+                targetSkull.setOwnerProfile(freshSkull.getOwnerProfile());
+                stack.setItemMeta(targetSkull);
+            }
         }
 
         ItemMeta meta = stack.getItemMeta();
@@ -925,11 +1097,25 @@ public class ItemRegistry {
             PersistentDataContainer pdc = meta.getPersistentDataContainer();
             pdc.set(ITEM_ID_KEY, PersistentDataType.STRING, dceItem.getId());
             pdc.set(VERSION_KEY, PersistentDataType.INTEGER, dceItem.getVersion());
-            if (!isStackableCategory(dceItem.getCategory())) {
+            boolean uniqueStack = !isStackableCategory(dceItem.getCategory()) || isUniqueGuildHardware(dceItem);
+            if (uniqueStack) {
                 pdc.set(UUID_KEY, PersistentDataType.STRING, UUID.randomUUID().toString());
             }
             pdc.set(CATEGORY_KEY, PersistentDataType.STRING, dceItem.getCategory().name());
             pdc.set(RARITY_KEY, PersistentDataType.STRING, dceItem.getRarity().name());
+
+            if (guildHw != null) {
+                pdc.set(dc.dcessentials.modules.guilds.service.BastionManager.BASTION_HARDWARE_KEY,
+                        PersistentDataType.STRING, guildHw.getId());
+                if (guildHw == dc.dcessentials.modules.guilds.model.BastionHardwareType.AEGIS_SHIELD) {
+                    meta.setMaxStackSize(1);
+                    if (!pdc.has(dc.dcessentials.modules.guilds.service.BastionManager.AEGIS_SHIELD_DURA_KEY, PersistentDataType.INTEGER)) {
+                        pdc.set(dc.dcessentials.modules.guilds.service.BastionManager.AEGIS_SHIELD_DURA_KEY,
+                                PersistentDataType.INTEGER,
+                                dc.dcessentials.modules.guilds.model.BastionHardwareType.AEGIS_SHIELD_MAX_DURABILITY);
+                    }
+                }
+            }
 
             if (dceItem.getEquipmentSlot() != null) {
                 pdc.set(EQUIPMENT_SLOT_KEY, PersistentDataType.STRING, dceItem.getEquipmentSlot());
@@ -939,6 +1125,18 @@ public class ItemRegistry {
                 pdc.set(new NamespacedKey(DCCosmetics.getInstance(), "dce_head_tex"),
                         PersistentDataType.STRING,
                         Integer.toHexString(dceItem.getHeadTexture().hashCode()));
+            }
+
+            if (guildHw == null && (dceItem.getCustomModelData() != null || meta.hasCustomModelData())) {
+                meta.setCustomModelData(dceItem.getCustomModelData());
+            } else if (guildHw != null && dceItem.getCustomModelData() != null && !meta.hasCustomModelData()) {
+                meta.setCustomModelData(dceItem.getCustomModelData());
+            }
+            if (dceItem.getItemModel() != null && !dceItem.getItemModel().isBlank()) {
+                NamespacedKey nk = NamespacedKey.fromString(dceItem.getItemModel());
+                if (nk != null) {
+                    meta.setItemModel(nk);
+                }
             }
 
             stack.setItemMeta(meta);
@@ -982,19 +1180,25 @@ public class ItemRegistry {
         return v != null ? v : 0;
     }
 
+    public static boolean isUniqueGuildHardware(DCEItem dceItem) {
+        return dceItem != null && "guild_aegis_shield".equalsIgnoreCase(dceItem.getId());
+    }
+
     public static boolean isStackableCategory(ItemCategory cat) {
         return cat == ItemCategory.ITEM
                 || cat == ItemCategory.INGREDIENT
                 || cat == ItemCategory.VOUCHER
                 || cat == ItemCategory.SCROLL
-                || cat == ItemCategory.COSMETIC_SCROLL;
+                || cat == ItemCategory.COSMETIC_SCROLL
+                || cat == ItemCategory.GUILDS
+                || cat == ItemCategory.CASINO;
     }
 
     public boolean isStackableItem(ItemStack item) {
         String id = getItemId(item);
         DCEItem dce = id != null ? getItem(id) : null;
         if (dce != null) {
-            return isStackableCategory(dce.getCategory());
+            return isStackableCategory(dce.getCategory()) && !isUniqueGuildHardware(dce);
         }
         if (item != null && item.hasItemMeta()) {
             String catName = item.getItemMeta().getPersistentDataContainer().get(CATEGORY_KEY, PersistentDataType.STRING);
@@ -1069,7 +1273,7 @@ public class ItemRegistry {
                 : null;
         boolean headNeedsUpdate = expectedTexHash != null && !expectedTexHash.equals(currentTexHash);
 
-        boolean stackable = isStackableCategory(master.getCategory());
+        boolean stackable = isStackableCategory(master.getCategory()) && !isUniqueGuildHardware(master);
         boolean hasStaleUniqueKeys = false;
         if (stackable && item.hasItemMeta()) {
             PersistentDataContainer chkPdc = item.getItemMeta().getPersistentDataContainer();
@@ -1094,8 +1298,21 @@ public class ItemRegistry {
         boolean enchantsNeedUpdate = !isScrollOrPet
                 && item.hasItemMeta()
                 && !TooltipRenderer.hasMatchingEnchantSignature(item.getItemMeta());
+        boolean layoutNeedsUpdate = !isScrollOrPet
+                && item.hasItemMeta()
+                && !TooltipRenderer.hasMatchingLayoutVersion(item.getItemMeta());
 
-        if (currentVer >= master.getVersion() && !headNeedsUpdate && !hasStaleUniqueKeys && !styleNeedsUpdate && !enchantsNeedUpdate) return false; // Already up to date
+        String currentModelKey = (item.hasItemMeta() && item.getItemMeta().hasItemModel() && item.getItemMeta().getItemModel() != null)
+                ? item.getItemMeta().getItemModel().toString()
+                : null;
+        String expectedModelKey = (master.getItemModel() != null && !master.getItemModel().isBlank())
+                ? (NamespacedKey.fromString(master.getItemModel()) != null
+                    ? NamespacedKey.fromString(master.getItemModel()).toString()
+                    : master.getItemModel())
+                : null;
+        boolean modelNeedsUpdate = !Objects.equals(expectedModelKey, currentModelKey);
+
+        if (currentVer >= master.getVersion() && !headNeedsUpdate && !modelNeedsUpdate && !hasStaleUniqueKeys && !styleNeedsUpdate && !enchantsNeedUpdate && !layoutNeedsUpdate) return false; // Already up to date
 
         // 1. Material Hot-Swap
         if (item.getType() != master.getMaterial()) {
@@ -1128,10 +1345,26 @@ public class ItemRegistry {
             }
             if (expectedTexHash != null) {
                 pdc.set(headTexKey, PersistentDataType.STRING, expectedTexHash);
+            } else {
+                pdc.remove(headTexKey);
             }
 
-            if (master.getCustomModelData() != null) {
+            if (master.getEquipmentSlot() != null) {
+                pdc.set(EQUIPMENT_SLOT_KEY, PersistentDataType.STRING, master.getEquipmentSlot());
+            } else {
+                pdc.remove(EQUIPMENT_SLOT_KEY);
+            }
+
+            boolean isGuildMaster = master.getCategory() == ItemCategory.GUILDS;
+            if (!isGuildMaster && (master.getCustomModelData() != null || meta.hasCustomModelData())) {
                 meta.setCustomModelData(master.getCustomModelData());
+            } else if (isGuildMaster && master.getCustomModelData() != null && !meta.hasCustomModelData()) {
+                meta.setCustomModelData(master.getCustomModelData());
+            }
+            if (expectedModelKey != null) {
+                meta.setItemModel(NamespacedKey.fromString(expectedModelKey));
+            } else if (!isGuildMaster && meta.hasItemModel()) {
+                meta.setItemModel(null);
             }
 
             item.setItemMeta(meta);

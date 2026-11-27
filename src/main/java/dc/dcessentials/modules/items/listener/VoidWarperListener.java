@@ -3,6 +3,7 @@ package dc.dcessentials.modules.items.listener;
 import dc.dccosmetics.DCCosmetics;
 import dc.dccosmetics.tpeffects.TpEffectManager;
 import dc.dcessentials.core.util.ColorUtil;
+import dc.dcessentials.core.util.DCMessage;
 import dc.dcessentials.modules.items.model.DCEItem;
 import dc.dcessentials.modules.items.model.ItemRegistry;
 import dc.dcessentials.modules.teleportation.KeystoneEnergyService;
@@ -216,8 +217,14 @@ public class VoidWarperListener implements Listener {
         world.spawnParticle(Particle.END_ROD, dest.clone().add(0, 0.5, 0), 22, 0.3, 0.4, 0.3, 0.05);
         world.spawnParticle(Particle.WITCH, dest.clone().add(0, 0.2, 0), 12, 0.25, 0.1, 0.25, 0.02);
 
-        String costSuffix = formatSpendSuffix(spendRes);
-        player.sendActionBar(ColorUtil.colorize("&f&l✦ ETHERWARP &7(" + (int) Math.round(dest.distance(start)) + "m) &f✦" + costSuffix));
+        double ethDist = dest.distance(start);
+        KeystoneEnergyService.MotorStrainResult motorRes = energyService != null
+                ? energyService.applyMotorStrain(player, Math.min(3.5, Math.max(1.0, ethDist / 16.0)))
+                : null;
+        notifyMotorWarningIfNeeded(player, motorRes);
+
+        String costSuffix = formatSpendSuffix(spendRes, motorRes);
+        player.sendActionBar(ColorUtil.colorize("&f&l✦ ETHERWARP &7(" + (int) Math.round(ethDist) + "m) &f✦" + costSuffix));
     }
 
     private void startEtherwarpPreviewTask() {
@@ -296,11 +303,6 @@ public class VoidWarperListener implements Listener {
         }
     }
 
-    @EventHandler
-    public void onQuit(org.bukkit.event.player.PlayerQuitEvent event) {
-        removeEtherwarpMarker(event.getPlayer().getUniqueId());
-    }
-
     private void handleVoidBounce(Player player, KeystoneEnergyService energyService) {
         Location start = player.getLocation();
         Vector travelDir = player.getEyeLocation().getDirection().normalize();
@@ -358,7 +360,12 @@ public class VoidWarperListener implements Listener {
         suppressAbilityTp(player, 1000L);
         TpEffectManager.teleportWithoutEffect(player, dest);
 
-        String costSuffix = formatSpendSuffix(spendRes);
+        KeystoneEnergyService.MotorStrainResult motorRes = energyService != null
+                ? energyService.applyMotorStrain(player, Math.min(1.0, Math.max(0.5, actualDisplacement / 8.0)))
+                : null;
+        notifyMotorWarningIfNeeded(player, motorRes);
+
+        String costSuffix = formatSpendSuffix(spendRes, motorRes);
 
         // 6. Momentum & Feedback
         if (hitObstacle) {
@@ -378,12 +385,35 @@ public class VoidWarperListener implements Listener {
         }
     }
 
-    private String formatSpendSuffix(SpendResult res) {
-        if (res == null) return "";
-        if (res.overdraw()) {
-            return " &8| &c&lOVERDRAW +" + res.heatAdded() + " 🔥";
+    private String formatSpendSuffix(SpendResult res, KeystoneEnergyService.MotorStrainResult motorRes) {
+        StringBuilder sb = new StringBuilder();
+        if (res != null) {
+            if (res.overdraw()) {
+                sb.append(" &8| &c&lOVERDRAW +").append(res.heatAdded()).append(" 🔥");
+            } else {
+                sb.append(" &8| &#38BDF8-").append(res.effectiveCostMicro()).append(KeystoneLoreTokens.MICRO_ICON);
+            }
         }
-        return " &8| &#38BDF8-" + res.effectiveCostMicro() + dc.dcessentials.modules.teleportation.KeystoneLoreTokens.MICRO_ICON;
+        if (motorRes != null) {
+            if (motorRes.overheated() && motorRes.heatAdded() > 0) {
+                sb.append(" &8| &#EF4444🔥 +").append(motorRes.heatAdded()).append(" Heat");
+            } else if (motorRes.nearOverheat()) {
+                sb.append(" &8| &#FBBF24⚠ Motor Hot");
+            }
+        }
+        return sb.toString();
+    }
+
+    private void notifyMotorWarningIfNeeded(Player player, KeystoneEnergyService.MotorStrainResult motorRes) {
+        if (player == null || motorRes == null || !motorRes.shouldWarn()) return;
+        if (motorRes.overheated()) {
+            player.playSound(player.getLocation(), Sound.BLOCK_LAVA_EXTINGUISH, 0.6f, 1.5f);
+            DCMessage.sendWarning(player, "Keystone motor overheated — rapid chaining is generating &#EF4444+"
+                    + Math.max(1, motorRes.heatAdded()) + " Heat 🔥&#FDE047! Pause briefly or cool down.");
+        } else if (motorRes.nearOverheat()) {
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.65f, 1.35f);
+            DCMessage.sendWarning(player, "Your Keystone motor is overheating! Ease up for a moment so it can cool down.");
+        }
     }
 
     private void handleSonicBoomCharge(Player player) {
@@ -536,7 +566,12 @@ public class VoidWarperListener implements Listener {
             TpEffectManager.teleportWithoutEffect(player, dest);
         }
 
-        String costSuffix = formatSpendSuffix(spendRes);
+        KeystoneEnergyService.MotorStrainResult motorRes = energyService != null
+                ? energyService.applyMotorStrain(player, 2.0)
+                : null;
+        notifyMotorWarningIfNeeded(player, motorRes);
+
+        String costSuffix = formatSpendSuffix(spendRes, motorRes);
 
         if (hitObstacle) {
             player.setVelocity(new Vector(0, 0, 0));
@@ -618,6 +653,7 @@ public class VoidWarperListener implements Listener {
     @EventHandler
     public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
         UUID uuid = event.getPlayer().getUniqueId();
+        removeEtherwarpMarker(uuid);
         clickDebounce.remove(uuid);
         lastInteractTick.remove(uuid);
         sonicCooldowns.remove(uuid);

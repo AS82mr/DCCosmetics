@@ -19,6 +19,7 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -44,7 +45,10 @@ public final class KeystoneLoreTokens {
         return line.contains("{ks:energy}")
                 || line.contains("{ks:max}")
                 || line.contains("{ks:micro}")
-                || line.contains("{ks:heat}");
+                || line.contains("{ks:heat}")
+                || line.contains("{ks:state}")
+                || line.contains("{ks:bar}")
+                || line.contains("{ks:heatbar}");
     }
 
     public static boolean containsMcTokens(String line) {
@@ -104,15 +108,21 @@ public final class KeystoneLoreTokens {
 
     public static List<String> resolve(List<String> lines, KeystoneProfile profile, int effectiveMax) {
         if (lines == null || lines.isEmpty()) return lines;
-        int energy = profile != null ? profile.getEnergy() : 0;
+        int rawEnergy = profile != null ? profile.getEnergy() : 0;
+        int max = Math.max(0, effectiveMax);
+        int displayEnergy = max > 0 ? Math.min(rawEnergy, max) : rawEnergy;
         int micro = profile != null ? profile.getMicro() : 0;
         int heat = profile != null ? profile.getHeat() : 0;
-        int max = Math.max(0, effectiveMax);
 
-        String energyStr = String.valueOf(energy);
+        String energyStr = String.valueOf(displayEnergy);
         String maxStr = String.valueOf(max);
         String microStr = String.valueOf(micro);
         String heatStr = String.valueOf(heat);
+        String stateTag = dc.dcessentials.modules.items.util.FontImageUtil.tag(resolveKeystoneStateTagKey(profile));
+        String energyBar = max > 0
+                ? dc.dcessentials.modules.items.util.FontImageUtil.buildSegmentedBar("prog_bar", (double) displayEnergy / max, 10)
+                : dc.dcessentials.modules.items.util.FontImageUtil.buildSegmentedBar("prog_bar", 0.0, 10);
+        String heatBar = dc.dcessentials.modules.items.util.FontImageUtil.buildHeatBar(heat / 100.0, 10);
 
         List<String> out = new ArrayList<>(lines.size());
         for (String line : lines) {
@@ -125,13 +135,31 @@ public final class KeystoneLoreTokens {
                         .replace("{ks:energy}", energyStr)
                         .replace("{ks:max}", maxStr)
                         .replace("{ks:micro}", microStr)
-                        .replace("{ks:heat}", heatStr);
+                        .replace("{ks:heat}", heatStr)
+                        .replace("{ks:state}", stateTag)
+                        .replace("{ks:bar}", energyBar)
+                        .replace("{ks:heatbar}", heatBar);
                 out.add(ColorUtil.colorize(replaced));
             } else {
                 out.add(line);
             }
         }
         return out;
+    }
+
+    public static String resolveKeystoneStateTagKey(KeystoneProfile profile) {
+        if (profile == null || profile.getTier() == null || profile.getTier() == KeystoneTier.NONE) {
+            return "state_parked";
+        }
+        if (profile.isOverloaded()) {
+            return "state_overload";
+        }
+        int usable = profile.usableEnergy();
+        int max = Math.max(1, profile.getTier().getMaxEnergy());
+        if (usable <= 0 || ((double) usable / max) <= 0.20) {
+            return "state_low";
+        }
+        return "state_charged";
     }
 
     /**
@@ -186,43 +214,131 @@ public final class KeystoneLoreTokens {
         if (!hasAny) return;
 
         int effectiveMax = computeDisplayMax(stack, viewer, profile, itemTier);
-        List<String> resolved = resolve(lore, profile, effectiveMax);
+        List<String> resolved = new ArrayList<>(resolve(lore, profile, effectiveMax));
+
+        if (viewer != null) {
+            injectSmartContextLines(resolved, stack, viewer, profile, itemTier, effectiveMax);
+        }
 
         List<Component> compLore = new ArrayList<>(resolved.size());
         for (String line : resolved) {
             if (line == null || line.trim().isEmpty()) {
-                compLore.add(Component.text(" "));
+                compLore.add(Component.text(" ").decoration(TextDecoration.ITALIC, false));
             } else {
-                compLore.add(LegacyComponentSerializer.legacySection().deserialize(line)
-                        .decoration(TextDecoration.ITALIC, false));
+                compLore.add(ColorUtil.toItemComponent(line));
             }
         }
         meta.lore(compLore);
         stack.setItemMeta(meta);
     }
 
-    public static int computeDisplayMax(ItemStack stack, Player viewer, KeystoneProfile profile, KeystoneTier itemTier) {
-        var teleMgr = DCCosmetics.getInstance().getTeleportationManager();
-        if (viewer != null && profile != null && profile.getTier() != KeystoneTier.NONE && teleMgr != null && teleMgr.getEnergyService() != null) {
-            return teleMgr.getEnergyService().getEffectiveMaxEnergy(viewer, profile);
+    private static void injectSmartContextLines(
+            List<String> lore,
+            ItemStack stack,
+            Player viewer,
+            KeystoneProfile profile,
+            KeystoneTier itemTier,
+            int effectiveMax
+    ) {
+        if (lore == null || lore.isEmpty() || itemTier == null || itemTier == KeystoneTier.NONE) return;
+
+        int baseMax = itemTier.getMaxEnergy();
+        int scrollCapBonus = stack != null ? KeystoneDetector.getScrollMaxEnergyBonus(stack) : 0;
+        var plugin = DCCosmetics.getInstance();
+        var dcXp = (plugin != null) ? plugin.getDcXpService() : null;
+        int clearanceBonus = dcXp != null ? dcXp.getClearanceMaxEnergyBonus(viewer) : 0;
+
+        StringBuilder bd = new StringBuilder();
+        if (scrollCapBonus > 0 || clearanceBonus > 0) {
+            bd.append("&8(&7Base &f").append(baseMax);
+            if (scrollCapBonus > 0) bd.append(" &8+ &dScroll +").append(scrollCapBonus);
+            if (clearanceBonus > 0) bd.append(" &8+ &bRank +").append(clearanceBonus);
+            bd.append("&8)");
         }
-        int baseMax = itemTier != null && itemTier != KeystoneTier.NONE ? itemTier.getMaxEnergy() : 200;
-        int capBonus = KeystoneDetector.getScrollMaxEnergyBonus(stack);
-        return Math.min(800, baseMax + capBonus);
+        String breakdown = bd.toString();
+
+        int usedSockets = KeystoneDetector.socketedScrolls(stack).size();
+        int maxSockets = itemTier.getSockets();
+        var itemMod = plugin != null ? plugin.getItemModule() : null;
+        if (itemMod != null && itemMod.getItemRegistry() != null) {
+            String itemId = itemMod.getItemRegistry().getItemId(stack);
+            DCEItem master = itemId != null ? itemMod.getItemRegistry().getItem(itemId) : null;
+            if (master != null) {
+                maxSockets = Math.max(maxSockets, master.getSocketCapacity(dc.dcessentials.modules.items.scroll.ScrollType.KEYSTONE));
+            }
+        }
+
+        boolean hasEquipped = (profile != null && profile.getTier() != null && profile.getTier() != KeystoneTier.NONE);
+        int rawEnergy = profile != null ? profile.getEnergy() : 0;
+
+        List<String> contextBlock = new ArrayList<>();
+        if (hasEquipped) {
+            String eqName = profile.getTier().getKeystoneName().replace("&l", "").replace("§l", "");
+            contextBlock.add(ColorUtil.colorize("&#FBBF24✦ Already Keystone equipped at /profile &8(" + eqName + "&8)"));
+            contextBlock.add(ColorUtil.colorize("&7┃ Capacity: &#38BDF8" + effectiveMax + " 🗲"
+                    + (breakdown.isEmpty() ? "" : " " + breakdown)));
+            contextBlock.add(ColorUtil.colorize("&f┃ &7Passives: " + itemTier.getEfficiencyText()
+                    + " &8| &f" + usedSockets + "&7/&f" + maxSockets + " &7Sockets"));
+            if (rawEnergy > effectiveMax) {
+                int overflow = rawEnergy - effectiveMax;
+                contextBlock.add(ColorUtil.colorize("&#F59E0B⚠ Swapping refunds +" + overflow + "x Energy Cubes"));
+            }
+            contextBlock.add(ColorUtil.colorize("§8§m=§r &8ꜱʜɪꜰᴛ-ʀɪɢʜᴛ-ᴄʟɪᴄᴋ ᴛᴏ ꜱᴡᴀᴘ • ʀɪɢʜᴛ-ᴄʟɪᴄᴋ ᴍᴇɴᴜ"));
+        } else {
+            contextBlock.add(ColorUtil.colorize("&#10B981✦ Ready to Attune (No Keystone Equipped)"));
+            contextBlock.add(ColorUtil.colorize("&7┃ Calculates Capacity: &#38BDF8" + effectiveMax + " 🗲"
+                    + (breakdown.isEmpty() ? "" : " " + breakdown)));
+            contextBlock.add(ColorUtil.colorize("&f┃ &7Passives: " + itemTier.getEfficiencyText()
+                    + " &8| &f" + usedSockets + "&7/&f" + maxSockets + " &7Sockets"));
+            if (rawEnergy > 0) {
+                int usable = Math.min(rawEnergy, effectiveMax);
+                contextBlock.add(ColorUtil.colorize("&f┃ &7Activates &#38BDF8" + usable + " 🗲 &7from parked reserve"
+                        + (rawEnergy > effectiveMax ? " &e(+" + (rawEnergy - effectiveMax) + " Cubes)" : "")));
+            }
+            contextBlock.add(ColorUtil.colorize("§8§m=§r &8ʀɪɢʜᴛ ᴄʟɪᴄᴋ ᴛᴏ ᴇǫᴜɪᴘ"));
+        }
+
+        int actionIdx = -1;
+        for (int i = 0; i < lore.size(); i++) {
+            String plain = lore.get(i).replaceAll("(?i)§x(§[0-9a-f]){6}", "")
+                    .replaceAll("(?i)[§&][0-9a-fk-orx]", "")
+                    .toLowerCase(Locale.ROOT);
+            if (plain.contains("ʀɪɢʜᴛ ᴄʟɪᴄᴋ") || plain.contains("right click") || plain.contains("right-click")) {
+                actionIdx = i;
+                break;
+            }
+        }
+
+        if (actionIdx >= 0) {
+            lore.remove(actionIdx);
+            lore.addAll(actionIdx, contextBlock);
+        } else {
+            int insertIdx = lore.size();
+            if (insertIdx > 1) insertIdx--;
+            lore.addAll(insertIdx, contextBlock);
+        }
+    }
+
+    public static int computeDisplayMax(ItemStack stack, Player viewer, KeystoneProfile profile, KeystoneTier itemTier) {
+        int baseMax = (itemTier != null && itemTier != KeystoneTier.NONE) ? itemTier.getMaxEnergy() : 200;
+        int capBonus = stack != null ? KeystoneDetector.getScrollMaxEnergyBonus(stack) : 0;
+        var plugin = DCCosmetics.getInstance();
+        var dcXp = (viewer != null && plugin != null) ? plugin.getDcXpService() : null;
+        int clearanceBonus = dcXp != null ? dcXp.getClearanceMaxEnergyBonus(viewer) : 0;
+        return Math.min(KeystoneProfile.ABSOLUTE_MAX_ENERGY, baseMax + capBonus + clearanceBonus);
     }
 
     public static String formatProgressBar(int current, int max, String filledColor) {
-        int pct = max > 0 ? (int) Math.min(100, Math.max(0, Math.round((current * 100.0) / max))) : 0;
-        int filled = Math.min(10, Math.max(0, pct / 10));
-        StringBuilder sb = new StringBuilder(filledColor);
-        for (int i = 0; i < filled; i++) sb.append("■");
-        sb.append("&8");
-        for (int i = filled; i < 10; i++) sb.append("□");
-        return ColorUtil.colorize(sb.toString());
+        double ratio = max > 0 ? Math.min(1.0, Math.max(0.0, (double) current / max)) : 0.0;
+        if (filledColor != null && (filledColor.contains("&c") || filledColor.contains("#EF4444"))) {
+            return dc.dcessentials.modules.items.util.FontImageUtil.buildHeatBar(ratio, 10);
+        }
+        return dc.dcessentials.modules.items.util.FontImageUtil.buildSegmentedBar("prog_bar", ratio, 10);
     }
 
     public static String formatMicroBar(int micro) {
-        return formatProgressBar(micro, KeystoneProfile.MICRO_PER_CHARGE, "&#38BDF8");
+        return dc.dcessentials.modules.items.util.FontImageUtil.buildSegmentedBar(
+                "prog_bar", (double) micro / KeystoneProfile.MICRO_PER_CHARGE, 10);
     }
 
     /**

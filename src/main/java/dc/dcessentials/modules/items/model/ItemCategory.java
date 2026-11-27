@@ -9,10 +9,12 @@ public enum ItemCategory {
     ACCESSORY("Accessory", ":lztooltips:accessory:", true),
     COSMETIC("Cosmetic", ":lztooltips:cosmetic:", true),
     PET("Pet", null, false),
-    KEYSTONE("Keystone", null, false),
+    KEYSTONE("Keystone", ":lztooltips:keystone:", true),
     VOUCHER("Voucher", null, false),
     SCROLL("Gameplay Scroll", null, false),
     COSMETIC_SCROLL("Cosmetic Scroll", null, false),
+    GUILDS("Guilds", ":lztooltips:furniture:", true),
+    CASINO("Casino", ":lztooltips:item:", true),
     VANILLA("Vanilla Base Gear", ":lztooltips:item:", true),
     INGREDIENT("Ingredient", null, false),
     ITEM("Item", ":lztooltips:item:", true);

@@ -112,7 +112,7 @@ public class ItemBrowserGUI implements Listener {
 
         // Category icons
         ItemCategory[] categories = ItemCategory.values();
-        int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25};
+        int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34};
 
         for (int i = 0; i < categories.length && i < slots.length; i++) {
             ItemCategory cat = categories[i];
@@ -332,7 +332,7 @@ public class ItemBrowserGUI implements Listener {
 
         if (level == MenuLevel.CATEGORIES) {
             ItemCategory[] categories = ItemCategory.values();
-            int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25};
+            int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34};
             for (int i = 0; i < categories.length && i < slots.length; i++) {
                 if (rawSlot == slots[i]) {
                     openRarities(player, categories[i]);
@@ -450,6 +450,8 @@ public class ItemBrowserGUI implements Listener {
             case SCROLL -> Material.ENCHANTED_BOOK;
             case COSMETIC_SCROLL -> Material.NAME_TAG;
             case COSMETIC -> Material.AMETHYST_SHARD;
+            case GUILDS -> Material.BEACON;
+            case CASINO -> Material.JUKEBOX;
             default -> Material.CHEST;
         };
     }

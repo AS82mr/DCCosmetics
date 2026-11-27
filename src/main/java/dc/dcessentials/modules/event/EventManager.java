@@ -61,7 +61,10 @@ public class EventManager implements Listener {
 
     public EventManager(DCCosmetics plugin) {
         this.plugin = plugin;
-        this.configFile = new File(plugin.getDataFolder(), "events.yml");
+        this.configFile = dc.dcessentials.core.util.PluginPaths.resolveConfigFile(
+                plugin.getDataFolder(),
+                dc.dcessentials.core.util.PluginPaths.DIR_EVENTS,
+                "events.yml");
     }
 
     public void init() {

@@ -8,6 +8,7 @@ import dc.dcessentials.modules.items.ItemModule;
 import dc.dcessentials.modules.items.model.DCEItem;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.Sound;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -26,6 +27,9 @@ public class DCEssentialsCommand implements CommandExecutor {
             sender.sendMessage(ColorUtil.colorize("  &8• &#38BDF8Cosmetics & Hologram Engine &8- &#0CBF93Active"));
             sender.sendMessage(ColorUtil.colorize("  &8• &#38BDF83D Navigational Waypoint &8- &#0CBF93Active"));
             sender.sendMessage(ColorUtil.colorize("  &8• &#38BDF8Temporal Keystone Matrix &8- &#0CBF93Active"));
+            var fm = DCCosmetics.getInstance().getForgeManager();
+            sender.sendMessage(ColorUtil.colorize("  &8• &#38BDF8Tech Forge & Infusion &8- "
+                    + (fm != null ? "&#0CBF93Active (" + fm.getRecipes().size() + " recipes)" : "&cDisabled")));
             sender.sendMessage(ColorUtil.colorize("  &8• &#38BDF8Unified RNG Meter Engine &8- &#0CBF93Active"));
             sender.sendMessage(ColorUtil.colorize("  &8• &#38BDF8Deterministic Pity Core &8- &#0CBF93Active"));
             sender.sendMessage(ColorUtil.colorize("  &8• &#38BDF8SQL Async Database Bridge &8- &#0CBF93Active"));
@@ -51,6 +55,17 @@ public class DCEssentialsCommand implements CommandExecutor {
             if (cmd != null) {
                 return cmd.execute(sender, label, forwardedArgs);
             }
+            return true;
+        }
+
+        if (sub.equals("forge")) {
+            String[] forwardedArgs = (args.length > 1) ? java.util.Arrays.copyOfRange(args, 1, args.length) : new String[0];
+            var fm = DCCosmetics.getInstance().getForgeManager();
+            if (fm != null) {
+                return new dc.dcessentials.modules.forge.command.ForgeCommand(fm)
+                        .onCommand(sender, command, "forge", forwardedArgs);
+            }
+            DCMessage.sendError(sender, "ForgeManager is not loaded.");
             return true;
         }
 
@@ -91,9 +106,135 @@ public class DCEssentialsCommand implements CommandExecutor {
             String skillTarget = (args.length >= 4) ? args[3] : "all";
             boolean success = AdaptHook.giveXp(target, skillTarget, amount);
             if (success) {
-                DCMessage.sendGeneral(sender, "Successfully awarded &#FFFFFF" + (int) amount + " " + (skillTarget.equalsIgnoreCase("all") ? "Mastery" : skillTarget) + " XP &#0CBF93directly to &#FFFFFF" + target.getName() + "&#0CBF93.");
+                DCMessage.sendGeneral(sender, "Successfully awarded &#FFFFFF" + (int) amount + " " + (skillTarget.equalsIgnoreCase("all") ? "Skills" : skillTarget) + " XP &#0CBF93directly to &#FFFFFF" + target.getName() + "&#0CBF93.");
             } else {
                 DCMessage.sendError(sender, "Failed to grant XP to " + target.getName() + ". Check console logs.");
+            }
+            return true;
+        }
+
+        if (sub.equals("grantvault") || sub.equals("pvgrant")) {
+            if (!sender.hasPermission("dragoncote.admin") && !sender.hasPermission("dcessentials.admin")) {
+                DCMessage.sendError(sender, "You do not have permission to execute this command.");
+                return true;
+            }
+            if (args.length < 3) {
+                DCMessage.sendHelp(sender, "Usage: &#FFFFFF/dce grantvault <player> <milestone|voucher>");
+                return true;
+            }
+            var vs = DCCosmetics.getInstance().getVaultService();
+            if (vs == null) {
+                DCMessage.sendError(sender, "VaultService is not loaded.");
+                return true;
+            }
+
+            Player online = Bukkit.getPlayerExact(args[1]);
+            OfflinePlayer target = online != null ? online : Bukkit.getOfflinePlayerIfCached(args[1]);
+            if (target == null) {
+                target = Bukkit.getOfflinePlayer(args[1]);
+            }
+
+            String mode = args[2].toLowerCase();
+            if (!mode.equals("milestone") && !mode.equals("voucher")) {
+                DCMessage.sendHelp(sender, "Usage: &#FFFFFF/dce grantvault <player> <milestone|voucher>");
+                return true;
+            }
+            boolean fromMilestone = mode.equals("milestone");
+            var res = vs.grantNextVault(sender, target, fromMilestone);
+            switch (res.outcome()) {
+                case UNLOCKED_NEXT -> DCMessage.sendGeneral(sender, "Granted &#FFFFFFStorage Vault #"
+                        + res.newCount() + " &#0CBF93(&#FFFFFF" + res.newCount() + "/" + vs.getMaxCap()
+                        + "&#0CBF93) to &#FFFFFF" + (target.getName() != null ? target.getName() : args[1]) + "&#0CBF93.");
+                case MILESTONE_GEM_FALLBACK -> DCMessage.sendGeneral(sender, "Target &#FFFFFF"
+                        + (target.getName() != null ? target.getName() : args[1])
+                        + " &#0CBF93is at Storage Vault cap (" + vs.getMaxCap() + ") — awarded &#A855F7+"
+                        + res.gemsAwarded() + " Gems &#0CBF93fallback.");
+                case VOUCHER_AT_CAP_REJECTED -> DCMessage.sendError(sender, "Target &#FFFFFF"
+                        + (target.getName() != null ? target.getName() : args[1])
+                        + " &#FCA5A5is already at the " + vs.getMaxCap() + " Storage Vault cap (Voucher rejected; 0 Gems given).");
+                default -> DCMessage.sendError(sender, "Failed to grant vault slot to '" + args[1] + "'.");
+            }
+            return true;
+        }
+
+        if (sub.equals("rngeditor")) {
+            if (!sender.hasPermission("dragoncote.admin") && !sender.hasPermission("dcessentials.admin")) {
+                DCMessage.sendError(sender, "You don't have permission to open the RNG Admin Editor.");
+                return true;
+            }
+            if (!(sender instanceof Player p)) {
+                DCMessage.sendError(sender, "This command can only be executed by players.");
+                return true;
+            }
+            String catArg = args.length >= 2 ? args[1].toLowerCase(java.util.Locale.ROOT) : null;
+            dc.dcessentials.modules.rng.gui.RngAdminGUI.open(p, catArg);
+            return true;
+        }
+
+        if (sub.equals("pityeditor")) {
+            if (!sender.hasPermission("dragoncote.admin") && !sender.hasPermission("dcessentials.admin")) {
+                DCMessage.sendError(sender, "You don't have permission to open the Pity Admin Editor.");
+                return true;
+            }
+            if (!(sender instanceof Player p)) {
+                DCMessage.sendError(sender, "This command can only be executed by players.");
+                return true;
+            }
+            dc.dcessentials.modules.pity.gui.PityAdminGUI.open(p);
+            return true;
+        }
+
+        if (sub.equals("level") && args.length >= 3) {
+            if (!sender.hasPermission("dragoncote.admin") && !sender.hasPermission("dcessentials.admin")) {
+                DCMessage.sendError(sender, "You don't have permission to manage Clearance Levels.");
+                return true;
+            }
+            var dcXp = DCCosmetics.getInstance().getDcXpService();
+            if (dcXp == null) {
+                DCMessage.sendError(sender, "Clearance Leveling service is not initialized.");
+                return true;
+            }
+            String action = args[1].toLowerCase(java.util.Locale.ROOT);
+            Player target = Bukkit.getPlayerExact(args[2]);
+            if (target == null) {
+                DCMessage.sendError(sender, "Player '" + args[2] + "' must be online.");
+                return true;
+            }
+            switch (action) {
+                case "sync" -> {
+                    dcXp.syncPlayerWatermarks(target, false);
+                    DCMessage.sendInfo(sender, "Synchronized Clearance high-watermarks for &#FFFFFF"
+                            + target.getName() + " &#BAE6FD(Lv." + dcXp.getLevel(target) + ").");
+                }
+                case "addxp" -> {
+                    if (args.length < 4) {
+                        DCMessage.sendError(sender, "Usage: /dce level addxp <player> <amount>");
+                        return true;
+                    }
+                    try {
+                        int amt = Integer.parseInt(args[3]);
+                        dcXp.grantRawDcXp(target, amt, "Admin Grant");
+                        DCMessage.sendInfo(sender, "Granted &#38BDF8+" + amt + " DC XP &#BAE6FDto &#FFFFFF"
+                                + target.getName() + " &#BAE6FD(now Lv." + dcXp.getLevel(target) + ").");
+                    } catch (NumberFormatException ex) {
+                        DCMessage.sendError(sender, "Invalid XP amount: " + args[3]);
+                    }
+                }
+                case "setlevel" -> {
+                    if (args.length < 4) {
+                        DCMessage.sendError(sender, "Usage: /dce level setlevel <player> <level>");
+                        return true;
+                    }
+                    try {
+                        int lvl = Integer.parseInt(args[3]);
+                        dcXp.setLevelAdmin(target, lvl);
+                        DCMessage.sendInfo(sender, "Set &#FFFFFF" + target.getName()
+                                + "&#BAE6FD's Clearance Level to &#34D399Lv." + dcXp.getLevel(target) + "&#BAE6FD.");
+                    } catch (NumberFormatException ex) {
+                        DCMessage.sendError(sender, "Invalid level: " + args[3]);
+                    }
+                }
+                default -> DCMessage.sendError(sender, "Usage: /dce level <sync|addxp|setlevel> <player> [value]");
             }
             return true;
         }
@@ -509,7 +650,44 @@ public class DCEssentialsCommand implements CommandExecutor {
             return true;
         }
 
-        DCMessage.sendHelp(sender, "Usage: &#FFFFFF/dce [items|editor|import|tester|curator|give|update|unbind|emperor|events|status|reload]");
+        if (sub.equals("loot")) {
+            if (!sender.hasPermission("dragoncote.admin") && !sender.hasPermission("dcessentials.admin")) {
+                DCMessage.sendError(sender, "You do not have permission to access loot pools.");
+                return true;
+            }
+            var loot = DCCosmetics.getInstance().getUnifiedLootService();
+            if (loot == null) {
+                DCMessage.sendError(sender, "UnifiedLootService is not loaded.");
+                return true;
+            }
+            if (args.length < 2 || args[1].equalsIgnoreCase("pools")) {
+                DCMessage.sendInfo(sender, "Centralized Loot Pools: &#FFFFFF" + String.join(", ", loot.getPools().keySet()));
+                return true;
+            }
+            if (args[1].equalsIgnoreCase("reload")) {
+                loot.reload();
+                DCMessage.sendGeneral(sender, "Reloaded loot_pools.yml (&f" + loot.getPools().size() + " &#0CBF93pools).");
+                return true;
+            }
+            if (args[1].equalsIgnoreCase("roll") && args.length >= 3) {
+                Player target = args.length >= 4 ? Bukkit.getPlayerExact(args[3]) : (sender instanceof Player p ? p : null);
+                if (target == null) {
+                    DCMessage.sendError(sender, "Specify an online player.");
+                    return true;
+                }
+                var rolled = loot.rollPool(args[2], target, false);
+                if (rolled == null) {
+                    DCMessage.sendWarning(sender, "No drop rolled for pool &#FFFFFF" + args[2] + " &#FDE047(unknown pool or chance gate).");
+                } else {
+                    DCMessage.sendGeneral(sender, "Rolled &#FFFFFF" + rolled.displayName() + " &#0CBF93from &#FFFFFF" + args[2] + " &#0CBF93for &#FFFFFF" + target.getName() + "&#0CBF93.");
+                }
+                return true;
+            }
+            DCMessage.sendHelp(sender, "Usage: &#FFFFFF/dce loot <pools|roll <pool> [player]|reload>");
+            return true;
+        }
+
+        DCMessage.sendHelp(sender, "Usage: &#FFFFFF/dce [items|editor|import|tester|curator|give|update|unbind|emperor|loot|events|status|reload]");
         return true;
     }
 }

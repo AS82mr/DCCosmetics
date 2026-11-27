@@ -139,6 +139,22 @@ public class PlayerVaultsHook {
         return getVaultFromFlatfile(playerUuid, vaultNumber);
     }
 
+    /**
+     * Counts non-empty slots in the given player's vault (returns 0 if vault is empty or inaccessible).
+     */
+    public static int getVaultItemCount(UUID playerUuid, int vaultNumber) {
+        if (!isAvailable() || playerUuid == null || vaultNumber < 1) return 0;
+        Inventory inv = getVault(playerUuid, vaultNumber);
+        if (inv == null) return 0;
+        int occupied = 0;
+        for (ItemStack st : inv.getContents()) {
+            if (st != null && !st.getType().isAir()) {
+                occupied++;
+            }
+        }
+        return occupied;
+    }
+
     public static boolean saveVault(UUID playerUuid, int vaultNumber, Inventory inv) {
         if (!isAvailable() || playerUuid == null || inv == null) return false;
         initReflection();
@@ -260,8 +276,8 @@ public class PlayerVaultsHook {
         if (!isAvailable() || player == null || trackerManager == null) return;
         UUID uuid = player.getUniqueId();
 
-        // Scan vaults 1 through 10
-        for (int v = 1; v <= 10; v++) {
+        // Scan vaults 1 through 24
+        for (int v = 1; v <= 24; v++) {
             try {
                 Inventory inv = getVault(uuid, v);
                 if (inv == null) continue;

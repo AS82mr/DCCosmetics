@@ -58,7 +58,7 @@
             <tbody>
               <tr><td class="nowrap-col"><strong>Phase I</strong><br>100%–80%</td><td>Temporal Sovereign<br><code>active_p1</code></td><td>Core melee/kinetic combo openings while shroomlight Void Holders awaken around the arena.</td></tr>
               <tr><td class="nowrap-col"><strong>Phase II</strong><br>80%–60%</td><td>The Sentinel Bastion<br><code>reached_p2</code>, <code>sentinel_barrier</code></td><td>Summons Fallen Defender &amp; Defendress at <code>365.5, 136.0, 254.5</code> and rises 6 blocks (<code>y=142.0</code>) inside a soulfire knockback sphere until both Sentinels fall.</td></tr>
-              <tr><td class="nowrap-col"><strong>Phase III</strong><br>60%–40%</td><td>Temporal Tempest<br><code>reached_p3</code>, <code>mask_broken</code></td><td>Shatters helmet with 3D explosion and unlocks <strong>Turbo Sprint Shockwave Rush</strong> + <strong>360 Sweeping Blade Tempest</strong>.</td></tr>
+              <tr><td class="nowrap-col"><strong>Phase III</strong><br>60%–40%</td><td>Temporal Tempest &amp; B&amp;W Memory Rift<br><code>reached_p3</code>, <code>mask_broken</code></td><td>Shatters helmet with 3D explosion, pulls arena fighters into an 18s hazy monochrome <code>spawn_bw</code> <strong>Corvus Memory Puzzle Rift</strong> (shatter 3 Memory Chains for a 5s Sovereign Stun; automatically bypassed if frozen in 15s <code>frozen_stasis</code> or speedrun-skipped), and unlocks <strong>Turbo Sprint Shockwave Rush</strong> + <strong>360 Sweeping Blade Tempest</strong>.</td></tr>
               <tr><td class="nowrap-col"><strong>Phase IV</strong><br>40%–15%</td><td>The Sovereign's Vanguard<br><code>reached_p4</code>, <code>phase4_ascended</code></td><td>Summons <code>The Fallen Mauler</code> and ascends inside an invulnerable barrier (DR 255) until the Mauler is defeated (<code>MAULER_DESTROYED</code>).</td></tr>
               <tr><td class="nowrap-col"><strong>Phase V</strong><br>&lt;15% Rebirth</td><td>Sovereign's Wrath<br><code>phase5_rebirthing</code> &rarr; <code>phase5_enraged</code></td><td><code>Emperor_OnDeathRouter</code> intercepts lethal hit, plays blackout/lightning rebirth, restores <code>999 HP</code>, grants Speed II + Strength II, and cycles <strong>Ravage Rush</strong>, <strong>Void Cataclysm</strong>, and <strong>Blade Frenzy</strong> until <code>Emperor_OnTrueDeath</code>.</td></tr>
             </tbody>
@@ -84,6 +84,22 @@
               <li>Use a Mace infused with <strong>Chrono-Slip Scroll</strong> (5th hit breaches), trigger <strong>Temporal Stasis Core</strong> (15s freeze), and stack <strong>Emperor Slayer Scrolls</strong> (+15% / +20% / +35%).</li>
             </ul>
           </div>
+        </div>
+        <div class="box" style="margin-top:14px;">
+          <h3>Phase III Hazy <code>spawn_bw</code> Memory Puzzle &amp; Stasis Skip (<code>MemoryPuzzleDirector</code>)</h3>
+          <ul>
+            <li><strong>True Screen Haze &amp; Clean Ethereal Audio:</strong> Combines per-player <code>WorldBorder</code> vignette edges, entry <code>BLINDNESS</code>/<code>NAUSEA</code> warp, sustained <code>DARKNESS</code> fog, surrounding <code>CAMPFIRE_COSY_SMOKE</code>/<code>WHITE_ASH</code> mist, and atmospheric soundscapes (<code>ec_killeffects_sfx3:kill_fx.shadow_merge</code>, <code>kill_fx.mirror</code>, <code>awakened_mage_sounds:samus.awakened_mage.mana_barrier_break</code>; legacy <code>crow_steve</code> removed).</li>
+            <li><strong>4 Interactive Dream Archetypes Across 8 Fragments:</strong> <em>Shadow Parry</em> (<code>1, 7</code>: orbiting/lunging sparring phantoms), <em>Harmonic Sequence</em> (<code>2, 6</code>: strike numbered echoes <code>#1 &rarr; #2 &rarr; #3</code> in exact order), <em>Ember Quench</em> (<code>4, 5</code>: dash through/strike imperial curse braziers), and <em>Shadow Pulse</em> (<code>3, 8</code>: reach safe beacon anchors before the contracting crimson ring hits).</li>
+            <li><strong>Permanent Memory Archive Power (Up to 8/8):</strong> Each solved fragment awards <code>+35</code> Clearance XP and permanently grants <strong><code>+0.5% Sovereign Pierce</code></strong> vs The Emperor (up to <code>+4%</code>) + <strong><code>-0.25% Keystone Heat Gain</code></strong> (up to <code>-2%</code>), visible in both <code>/keystone</code> and <code>/profile</code>, plus a Forge Catalyst cache &amp; <code>+150</code> capstone XP at <code>8/8</code> and a <strong>5-second Memory Shockwave Stun</strong> on Phase III shatter.</li>
+            <li><strong>Admin &amp; Speedrun Controls:</strong> Automatically bypasses the Phase III flashback if The Emperor is frozen by a <strong>15s Temporal Stasis Core</strong> (<code>frozen_stasis</code>), burst below 40% HP (<code>reached_p4</code>), or if fighters toggle <code>/dce emperor skip</code> (<code>/dcnpc puzzle skip</code>). Admins manage puzzle states with <code>/dcnpc puzzle &lt;status|trigger|add|remove|reset&gt;</code>.</li>
+          </ul>
+        </div>
+        <div class="box" style="margin-top:14px;">
+          <h3>Sovereign Boss &amp; Sentinel Loot Rollout (<code>UnifiedLootService</code>)</h3>
+          <ul>
+            <li><strong>Multi-Fighter Emperor Spoils (<code>emperor_boss</code>):</strong> Every qualifying arena fighter receives <code>1–2x</code> <strong>Sovereign Seal Fragment</strong>, <code>2x</code> <strong>Tesseract Cubes</strong>, <code>+120</code> Clearance XP milestone progress, and a weighted Emperor drop (<code>void_tempered_alloy</code>, <code>infusion_catalyst</code>, anti-dupe <strong>Corvus Memory Shard</strong>, Combat/Boss Scrolls, <code>sovereign_amulet</code>/<code>cloak</code>/<code>gloves</code>, <code>void_sovereign_blade</code>, or <code>astral_tesseract</code>).</li>
+            <li><strong>Sentinel &amp; Defender Drops (<code>imperial_sentinel</code>):</strong> <code>ImperialSentinel</code>, <code>Enforcer</code>, <code>FallenDefender</code>, <code>FallenDefendress</code>, and <code>CRIMSON_MINION</code> carry a <code>22%</code> catalyst roll for <code>tesseract_cube</code>, <code>chrono_ember</code>, <code>sovereign_seal_fragment</code>, and rare <code>infusion_catalyst</code>.</li>
+          </ul>
         </div>
       </section>
     </article>

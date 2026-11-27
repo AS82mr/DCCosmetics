@@ -75,6 +75,10 @@ public class EmperorListener implements Listener {
     public void onMythicHeal(MythicHealMechanicEvent event) {
         Entity target = event.getTarget();
         if (!manager.isEmperorEntity(target)) return;
+        if (manager.isFlashbackLockActive()) {
+            event.setCancelled(true);
+            return;
+        }
 
         lastMythicHealEventMillis = System.currentTimeMillis();
         int healAmount = (int) Math.max(1, Math.round(event.getFinalAmount()));
@@ -86,6 +90,7 @@ public class EmperorListener implements Listener {
         if (event.getEntity() == null) return;
         Entity hitEntity = event.getEntity().getBukkitEntity();
         if (!manager.isEmperorEntity(hitEntity)) return;
+        if (manager.isFlashbackLockActive()) return;
 
         if (!isVoidHolderCaster(event)) return;
 
@@ -132,10 +137,34 @@ public class EmperorListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onMythicMobDeath(MythicMobDeathEvent event) {
-        if (event.getMobType() != null && "helly".equalsIgnoreCase(event.getMobType().getInternalName())) {
+        if (event.getMobType() == null) return;
+        String mobId = event.getMobType().getInternalName();
+        Player killer = (event.getKiller() instanceof Player kp)
+                ? kp
+                : (event.getEntity() instanceof org.bukkit.entity.LivingEntity living ? living.getKiller() : null);
+
+        if ("helly".equalsIgnoreCase(mobId)) {
             plugin.getLogger().info("[EmperorBoss] The Emperor has fallen!");
+            if (event.getEntity() instanceof org.bukkit.entity.LivingEntity living) {
+                manager.onEmperorKilled(living, killer);
+            }
             manager.onEmperorDeath(event.getEntity());
+            return;
         }
+
+        if (plugin.getUnifiedLootService() != null && isSentinelFamily(mobId)) {
+            plugin.getUnifiedLootService().rollSentinelDrop(killer);
+        }
+    }
+
+    private boolean isSentinelFamily(String mobId) {
+        if (mobId == null) return false;
+        return mobId.equalsIgnoreCase("ImperialSentinel")
+                || mobId.equalsIgnoreCase("Enforcer")
+                || mobId.equalsIgnoreCase("imperial_enforcer")
+                || mobId.equalsIgnoreCase("FallenDefender")
+                || mobId.equalsIgnoreCase("FallenDefendress")
+                || mobId.equalsIgnoreCase("CRIMSON_MINION");
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

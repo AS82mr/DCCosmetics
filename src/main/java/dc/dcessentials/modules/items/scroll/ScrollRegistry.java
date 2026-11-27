@@ -27,7 +27,10 @@ public class ScrollRegistry {
     private final File configFile;
 
     public ScrollRegistry() {
-        this.configFile = new File(DCCosmetics.getInstance().getDataFolder(), "scrolls.yml");
+        this.configFile = dc.dcessentials.core.util.PluginPaths.resolveConfigFile(
+                DCCosmetics.getInstance().getDataFolder(),
+                dc.dcessentials.core.util.PluginPaths.DIR_ITEMS,
+                "scrolls.yml");
     }
 
     public void loadScrolls() {

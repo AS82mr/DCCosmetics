@@ -9,6 +9,7 @@ import dc.dcessentials.modules.items.gui.ItemDeleteConfirmGUI;
 import dc.dcessentials.modules.items.gui.ItemEditorGUI;
 import dc.dcessentials.modules.items.gui.MassImportGUI;
 import dc.dcessentials.modules.items.listener.EmperorCombatListener;
+import dc.dcessentials.modules.items.listener.CasinoDiscoItemListener;
 import dc.dcessentials.modules.items.listener.MasteryBoosterListener;
 import dc.dcessentials.modules.items.listener.ScrollDragListener;
 import dc.dcessentials.modules.items.listener.StatCombatListener;
@@ -49,6 +50,7 @@ public class ItemModule {
     private final LiveSyncListener liveSyncListener;
     private final StatTesterManager statTesterManager;
     private final VoidWarperListener voidWarperListener;
+    private final CasinoDiscoItemListener casinoDiscoItemListener;
     private final PlacedBlockTracker placedBlockTracker;
     private final GatheringBonusService gatheringBonusService;
     private final TooltipModeService tooltipModeService;
@@ -75,6 +77,7 @@ public class ItemModule {
         this.liveSyncListener = new LiveSyncListener(itemRegistry);
         this.statTesterManager = new StatTesterManager(itemRegistry, statAggregator);
         this.voidWarperListener = new VoidWarperListener(itemRegistry);
+        this.casinoDiscoItemListener = new CasinoDiscoItemListener(itemRegistry);
         this.placedBlockTracker = new PlacedBlockTracker();
         this.gatheringBonusService = new GatheringBonusService(statAggregator, placedBlockTracker);
         this.tooltipModeService = new TooltipModeService(itemRegistry);
@@ -106,7 +109,10 @@ public class ItemModule {
         PluginManager pm = Bukkit.getPluginManager();
         pm.registerEvents(massImportGUI, DCCosmetics.getInstance());
         pm.registerEvents(itemEditorGUI, DCCosmetics.getInstance());
+        pm.registerEvents(itemEditorGUI.getModelPickerGUI(), DCCosmetics.getInstance());
         pm.registerEvents(itemEditorGUI.getStatEditorMenu(), DCCosmetics.getInstance());
+        pm.registerEvents(itemEditorGUI.getLoreEditorMenu(), DCCosmetics.getInstance());
+        pm.registerEvents(itemEditorGUI.getPerkSetEditorMenu(), DCCosmetics.getInstance());
         pm.registerEvents(itemBrowserGUI, DCCosmetics.getInstance());
         pm.registerEvents(itemTrackerManager, DCCosmetics.getInstance());
         pm.registerEvents(itemTrackerGUI, DCCosmetics.getInstance());
@@ -121,6 +127,7 @@ public class ItemModule {
         pm.registerEvents(liveSyncListener, DCCosmetics.getInstance());
         pm.registerEvents(statTesterManager, DCCosmetics.getInstance());
         pm.registerEvents(voidWarperListener, DCCosmetics.getInstance());
+        pm.registerEvents(casinoDiscoItemListener, DCCosmetics.getInstance());
         pm.registerEvents(placedBlockTracker, DCCosmetics.getInstance());
         pm.registerEvents(gatheringBonusService, DCCosmetics.getInstance());
         pm.registerEvents(tooltipModeService, DCCosmetics.getInstance());

@@ -82,6 +82,8 @@
               <li><strong>Items, Stats &amp; Tooltips:</strong> <code>dc.dcessentials.modules.items.*</code></li>
               <li><strong>Keystones &amp; Teleportation:</strong> <code>dc.dcessentials.modules.teleportation.*</code></li>
               <li><strong>Pets Engine:</strong> <code>dc.dcessentials.modules.pets.*</code></li>
+              <li><strong>Events &amp; World Cycles:</strong> <code>dc.dcessentials.modules.event.*</code></li>
+              <li><strong>Random Scripts (Casino, Club &amp; Security):</strong> <code>dc.dcessentials.modules.randomscripts.*</code></li>
               <li><strong>Emperor Boss:</strong> <code>dc.dcessentials.modules.boss.*</code></li>
               <li><strong>Cosmetics &amp; Wardrobe:</strong> <code>dc.dccosmetics.*</code></li>
               <li><strong>Teleport Effects:</strong> <code>dc.dccosmetics.tpeffects.*</code></li>
@@ -90,9 +92,11 @@
           <div class="box">
             <h3>Server Mirror Paths</h3>
             <ul>
-              <li><strong>Core Configs:</strong> <code>Survival\DCEssentials\config.yml</code>, <code>scrolls.yml</code>, <code>pets_config.yml</code>, <code>profile.yml</code>, <code>events.yml</code></li>
+              <li><strong>Root Global Configs:</strong> <code>Survival\DCEssentials\config.yml</code>, <code>profile.yml</code>, <code>customise.yml</code>, <code>rarities.yml</code>, <code>enchants.yml</code>, <code>forge.yml</code></li>
+              <li><strong>Subsystem Config Folders:</strong> <code>Events\{events,casino_vip,casino_butler,casino_dancers,casino_dancefloor,casino_club_ai,casino_catwalk,casino_staff}.yml</code>, <code>RandomScripts\lasers.yml</code>, <code>drops\{rng_tables,pity_tables,loot_pools}.yml</code>, <code>items\{scrolls.yml,casino\,tool\rare\emp_charge.yml}</code>, <code>pets\pets_config.yml</code>, <code>guilds\{bastions.yml,snapshots\}</code></li>
+              <li><strong>Unified Database (SQLite &harr; MySQL):</strong> <code>data\database.db</code> (auto-migrates cleanly into MySQL when <code>database.type: mysql</code> is enabled; stores <code>dce_casino_vip_players</code>, <code>dce_guild_progression</code>, <code>dce_casino_butler_orders</code>, <code>dce_casino_dancer_tips</code>, <code>dce_casino_dancer_pole_tips</code>, Keystones, RNG, Pity, Forge, Bastions, Pets &amp; Item Tracking)</li>
               <li><strong>Keystone Items:</strong> <code>Survival\DCEssentials\items\keystone\{tesseract,chronolith,singularity,tesseract_cube}.yml</code></li>
-              <li><strong>ItemsAdder Socket Scaling:</strong> <code>Survival\ItemsAdder\contents\lztooltips\configs\lztooltips.yml</code> (<code>scale_ratio: 20, y_position: 16</code>)</li>
+              <li><strong>ItemsAdder Socket Scaling:</strong> <code>Survival\ItemsAdder\contents\lztooltips\configs\lztooltips.yml</code> (hex frames <code>26px/y16</code>; scroll icons <code>14px/y9</code>)</li>
               <li><strong>Pet VFX Blueprints:</strong> <code>Survival\ModelEngine\blueprints\DCE_Pets_VFX\dce_vfx_*.bbmodel</code></li>
             </ul>
           </div>

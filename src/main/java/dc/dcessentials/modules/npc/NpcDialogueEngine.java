@@ -1,10 +1,16 @@
 package dc.dcessentials.modules.npc;
 
 import dc.dccosmetics.DCCosmetics;
+import dc.dcessentials.core.util.AdaptHook;
+import dc.dcessentials.core.util.DCMessage;
+import dc.dcessentials.modules.items.util.FontImageUtil;
 import dc.dcessentials.modules.npc.model.NpcCharacter;
 import dc.dcessentials.modules.npc.model.NpcStage;
 import dc.dcessentials.modules.npc.model.NpcZone;
+import dc.dcessentials.modules.npc.model.StageActionType;
 import dc.dcessentials.modules.npc.util.DragoncoteColor;
+import dc.dcessentials.modules.teleportation.KeystoneDetector;
+import dc.dcessentials.modules.teleportation.KeystoneTier;
 import net.citizensnpcs.api.CitizensAPI;
 import net.citizensnpcs.api.npc.NPC;
 import net.md_5.bungee.api.chat.ClickEvent;
@@ -40,12 +46,26 @@ public class NpcDialogueEngine {
     // Claimed cash / items: "uuid:charId:stage"
     private final Set<String> claimedCash = ConcurrentHashMap.newKeySet();
     private final Set<String> claimedItems = ConcurrentHashMap.newKeySet();
+    // Activated stages & live action counters: "uuid:charId:stage"
+    private final Set<String> activatedStages = ConcurrentHashMap.newKeySet();
+    private final Map<String, Integer> stageActionProgress = new ConcurrentHashMap<>();
+    // Unlocked sound-first Memory Shards: "uuid:shardId"
+    private final Set<String> unlockedMemories = ConcurrentHashMap.newKeySet();
     // Met NPCs for discovery dossier bonus: "uuid:charId"
     private final Set<String> metNpcs = ConcurrentHashMap.newKeySet();
 
     private final java.io.File questDataFile;
     private final org.bukkit.configuration.file.YamlConfiguration questDataCfg;
     private dc.dcessentials.modules.npc.gui.MissionRewardGUI missionRewardGUI;
+    private MemoryShardService memoryShardService;
+
+    public void setMemoryShardService(MemoryShardService memoryShardService) {
+        this.memoryShardService = memoryShardService;
+    }
+
+    public MemoryShardService getMemoryShardService() {
+        return memoryShardService;
+    }
 
     public void setMissionRewardGUI(dc.dcessentials.modules.npc.gui.MissionRewardGUI missionRewardGUI) {
         this.missionRewardGUI = missionRewardGUI;
@@ -77,7 +97,17 @@ public class NpcDialogueEngine {
         this.claimedCash.addAll(questDataCfg.getStringList("claimed_cash"));
         this.claimedItems.addAll(questDataCfg.getStringList("claimed_items"));
         this.completedStages.addAll(questDataCfg.getStringList("completed_stages"));
+        this.activatedStages.addAll(questDataCfg.getStringList("activated_stages"));
+        this.unlockedMemories.addAll(questDataCfg.getStringList("unlocked_memories"));
         this.metNpcs.addAll(questDataCfg.getStringList("met_npcs"));
+        if (questDataCfg.contains("stage_progress")) {
+            org.bukkit.configuration.ConfigurationSection pSec = questDataCfg.getConfigurationSection("stage_progress");
+            if (pSec != null) {
+                for (String k : pSec.getKeys(false)) {
+                    stageActionProgress.put(k, pSec.getInt(k, 0));
+                }
+            }
+        }
         if (questDataCfg.contains("timelines")) {
             org.bukkit.configuration.ConfigurationSection sec = questDataCfg.getConfigurationSection("timelines");
             if (sec != null) {
@@ -92,7 +122,10 @@ public class NpcDialogueEngine {
         final List<String> cashSnap = new ArrayList<>(claimedCash);
         final List<String> itemsSnap = new ArrayList<>(claimedItems);
         final List<String> stagesSnap = new ArrayList<>(completedStages);
+        final List<String> activatedSnap = new ArrayList<>(activatedStages);
+        final List<String> memoriesSnap = new ArrayList<>(unlockedMemories);
         final List<String> metSnap = new ArrayList<>(metNpcs);
+        final Map<String, Integer> progSnap = new HashMap<>(stageActionProgress);
         final Map<UUID, Integer> timelineSnap = new HashMap<>(playerTimeline);
 
         Bukkit.getScheduler().runTaskAsynchronously(DCCosmetics.getInstance(), () -> {
@@ -100,7 +133,13 @@ public class NpcDialogueEngine {
                 questDataCfg.set("claimed_cash", cashSnap);
                 questDataCfg.set("claimed_items", itemsSnap);
                 questDataCfg.set("completed_stages", stagesSnap);
+                questDataCfg.set("activated_stages", activatedSnap);
+                questDataCfg.set("unlocked_memories", memoriesSnap);
                 questDataCfg.set("met_npcs", metSnap);
+                questDataCfg.set("stage_progress", null);
+                for (Map.Entry<String, Integer> entry : progSnap.entrySet()) {
+                    questDataCfg.set("stage_progress." + entry.getKey(), entry.getValue());
+                }
                 for (Map.Entry<UUID, Integer> entry : timelineSnap.entrySet()) {
                     questDataCfg.set("timelines." + entry.getKey().toString(), entry.getValue());
                 }
@@ -126,6 +165,8 @@ public class NpcDialogueEngine {
         completedStages.removeIf(s -> s.startsWith(prefix));
         claimedCash.removeIf(s -> s.startsWith(prefix));
         claimedItems.removeIf(s -> s.startsWith(prefix));
+        activatedStages.removeIf(s -> s.startsWith(prefix));
+        stageActionProgress.keySet().removeIf(s -> s.startsWith(prefix));
         metNpcs.removeIf(s -> s.startsWith(prefix));
         saveQuestData();
 
@@ -234,13 +275,187 @@ public class NpcDialogueEngine {
     }
 
     public void markStageCompleted(Player player, String charId, int stage) {
-        completedStages.add(player.getUniqueId().toString() + ":" + charId.toLowerCase() + ":" + stage);
+        boolean newlyCompleted = completedStages.add(player.getUniqueId().toString() + ":" + charId.toLowerCase() + ":" + stage);
         saveQuestData();
+        if (newlyCompleted) {
+            triggerStorylineMemoryConvergence(player, charId, stage);
+        }
+    }
+
+    /**
+     * Modular Storyline -> B&W Memory Puzzle Convergence Hook (Phase 3).
+     * Maps 8 key storyline chapters across Sectors 1-4 to the 8 Corvus Childhood Memory Puzzle Variants.
+     */
+    private void triggerStorylineMemoryConvergence(Player player, String charId, int stageNum) {
+        if (player == null || !player.isOnline() || charId == null) return;
+        String node = charId.toLowerCase(Locale.ROOT) + ":" + stageNum;
+        dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant variant = switch (node) {
+            case "corvus:2" -> dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant.PIECE_1_COURTYARD;
+            case "echo:1" -> dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant.PIECE_2_BAKERY_BELL;
+            case "prisoner404:1" -> dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant.PIECE_3_ORCHARD_SWING;
+            case "shade:1" -> dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant.PIECE_4_MARKET_ASH;
+            case "corvus:3" -> dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant.PIECE_5_FORGE_CELLAR;
+            case "thorne:1" -> dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant.PIECE_6_ARCHIVES_BRIDGE;
+            case "vael:1" -> dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant.PIECE_7_RUINS_FRACTURE;
+            case "emperor:1" -> dc.dcessentials.modules.boss.MemoryPuzzleDirector.PuzzleVariant.PIECE_8_DOCKS_OATH;
+            default -> null;
+        };
+        if (variant == null) return;
+
+        var director = DCCosmetics.getInstance().getMemoryPuzzleDirector();
+        if (director == null) return;
+
+        if (director.isSpeedrunSkipEnabled(player)) {
+            if (memoryShardService != null) {
+                memoryShardService.unlockAndPlay(player, variant.getShardId());
+            }
+            return;
+        }
+
+        final var targetVariant = variant;
+        Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> {
+            if (!player.isOnline() || player.isDead() || director.isPlayerInFlashback(player)) return;
+            director.startFlashback(
+                    Collections.singletonList(player),
+                    targetVariant,
+                    dc.dcessentials.modules.boss.MemoryPuzzleDirector.TriggerSource.STORYLINE_CHAPTER,
+                    12,
+                    null
+            );
+        }, 25L);
     }
 
     public boolean isRewardClaimed(Player player, String charId, int stageNum) {
         String claimKey = player.getUniqueId().toString() + ":" + charId.toLowerCase() + ":" + stageNum;
         return claimedCash.contains(claimKey) && claimedItems.contains(claimKey);
+    }
+
+    public boolean hasMetNpc(Player player, String charId) {
+        if (player == null || charId == null) return false;
+        return metNpcs.contains(player.getUniqueId().toString() + ":" + charId.toLowerCase(Locale.ROOT));
+    }
+
+    public boolean unlockMemory(Player player, String shardId) {
+        if (player == null || shardId == null) return false;
+        boolean added = unlockedMemories.add(player.getUniqueId().toString() + ":" + shardId.toLowerCase(Locale.ROOT));
+        if (added) saveQuestData();
+        return added;
+    }
+
+    public boolean isMemoryUnlocked(Player player, String shardId) {
+        if (player == null || shardId == null) return false;
+        return unlockedMemories.contains(player.getUniqueId().toString() + ":" + shardId.toLowerCase(Locale.ROOT));
+    }
+
+    public boolean removeMemory(Player player, String shardId) {
+        if (player == null || shardId == null) return false;
+        boolean removed = unlockedMemories.remove(player.getUniqueId().toString() + ":" + shardId.toLowerCase(Locale.ROOT));
+        if (removed) saveQuestData();
+        return removed;
+    }
+
+    public int resetMemories(Player player) {
+        if (player == null) return 0;
+        String prefix = player.getUniqueId().toString() + ":";
+        int count = 0;
+        Iterator<String> it = unlockedMemories.iterator();
+        while (it.hasNext()) {
+            if (it.next().startsWith(prefix)) {
+                it.remove();
+                count++;
+            }
+        }
+        if (count > 0) saveQuestData();
+        return count;
+    }
+
+    public boolean isStageActivated(Player player, String charId, int stageNum) {
+        if (player == null || charId == null) return false;
+        return activatedStages.contains(player.getUniqueId().toString() + ":" + charId.toLowerCase(Locale.ROOT) + ":" + stageNum);
+    }
+
+    public void markStageActivated(Player player, String charId, int stageNum) {
+        if (player == null || charId == null) return;
+        if (activatedStages.add(player.getUniqueId().toString() + ":" + charId.toLowerCase(Locale.ROOT) + ":" + stageNum)) {
+            saveQuestData();
+        }
+    }
+
+    public int getStageActionProgress(Player player, String charId, int stageNum) {
+        if (player == null || charId == null) return 0;
+        return stageActionProgress.getOrDefault(player.getUniqueId().toString() + ":" + charId.toLowerCase(Locale.ROOT) + ":" + stageNum, 0);
+    }
+
+    public boolean isStageActionDone(Player player, NpcStage stage) {
+        if (stage == null || !stage.hasPhysicalAction()) return true;
+        return getStageActionProgress(player, stage.getCharacterId(), stage.getStageNumber()) >= stage.getActionCount();
+    }
+
+    public NpcStage getActiveStageForPlayer(Player player) {
+        if (player == null) return null;
+        int currentIdx = getPlayerTimelineIndex(player);
+        List<String> timeline = registry.getTimelineOrder();
+        if (currentIdx < 1 || currentIdx > timeline.size()) return null;
+        String activeNode = timeline.get(currentIdx - 1);
+        String[] parts = activeNode.split(":");
+        NpcCharacter c = registry.getCharacter(parts[0]);
+        if (c == null) return null;
+        int sNum = 1;
+        if (parts.length > 1) {
+            try { sNum = Integer.parseInt(parts[1]); } catch (NumberFormatException ignored) {}
+        }
+        return c.getStage(sNum);
+    }
+
+    public Location resolveActionAnchorLocation(Player player, NpcCharacter c, NpcStage stage) {
+        if (stage != null && stage.getActionLocation() != null && stage.getActionLocation().getWorld() != null) {
+            return stage.getActionLocation();
+        }
+        if (stage != null && stage.getStageLocation() != null && stage.getStageLocation().getWorld() != null) {
+            return stage.getStageLocation();
+        }
+        if (c != null && player != null) {
+            NPC n = zoneManager.findCitizensNpc(c.getId(), player.getWorld().getName());
+            if (n == null) n = zoneManager.findCitizensNpc(c.getId(), null);
+            if (n != null) {
+                return (n.isSpawned() && n.getEntity() != null) ? n.getEntity().getLocation() : n.getStoredLocation();
+            }
+        }
+        return null;
+    }
+
+    public boolean advanceStageActionProgress(Player player, NpcCharacter c, NpcStage stage, int delta) {
+        if (player == null || c == null || stage == null || !stage.hasPhysicalAction()) return false;
+        String key = player.getUniqueId().toString() + ":" + c.getId().toLowerCase(Locale.ROOT) + ":" + stage.getStageNumber();
+        int goal = stage.getActionCount();
+        int prev = stageActionProgress.getOrDefault(key, 0);
+        if (prev >= goal) return false;
+
+        int next = Math.min(goal, prev + Math.max(1, delta));
+        stageActionProgress.put(key, next);
+        saveQuestData();
+
+        if (next < goal) {
+            player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7f, 1.4f);
+            player.sendActionBar(dc.dcessentials.core.util.ColorUtil.colorize(
+                    "&#FBBF24◆ " + stage.getObjective() + " &8[&#FFFFFF" + next + "&7/&f" + goal + "&8]"));
+        } else {
+            markStageCompleted(player, c.getId(), stage.getStageNumber());
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 1.0f, 1.5f);
+            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.7f, 1.6f);
+            player.sendActionBar(dc.dcessentials.core.util.ColorUtil.colorize(
+                    "&#10B981✔ Objective Complete! &7Return to &#FFFFFF" + c.getShortName() + " &7to claim."));
+            DCMessage.sendQuest(player, "Task ready! Return to &#FFFFFF" + c.getShortName() + " &#F3E8FFto collect your reward.");
+            TextComponent trackRow = new TextComponent("");
+            appendButtonWithGap(trackRow, buildChatButton(
+                    "btn_track_objective",
+                    "<#38BDF8>「 <#60A5FA>◆ <#BAE6FD>Track " + c.getShortName() + " <#38BDF8>」",
+                    "/dcnpc waypoint " + c.getId(),
+                    "§bSet HUD Waypoint back to " + c.getShortName()
+            ));
+            player.spigot().sendMessage(trackRow);
+        }
+        return true;
     }
 
     public int getMetCount(Player player) {
@@ -321,15 +536,19 @@ public class NpcDialogueEngine {
         String worldName = player.getWorld().getName();
         boolean isBw = worldName.toLowerCase().contains("bw") || worldName.toLowerCase().contains("drain") || worldName.toLowerCase().contains("void");
 
-        // 1. First Discovery Dossier ($500 + 15 Mastery XP)
+        // 1. First Discovery Dossier ($500 + 15 Global XP + Clearance Sync)
         String metKey = player.getUniqueId().toString() + ":" + c.getId();
         if (metNpcs.add(metKey)) {
-            // Give Vault economy bonus ($500)
             giveMoney(player, 500);
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "dce givexp " + player.getName() + " 15");
+            AdaptHook.giveXp(player, "all", 15.0);
+            var dcXp = DCCosmetics.getInstance().getDcXpService();
+            if (dcXp != null) {
+                dcXp.updateHighWatermark(player, "story_met_" + c.getId(), 1, 15, "Met " + c.getShortName());
+            }
             int metCount = getMetCount(player);
-            player.sendMessage(DragoncoteColor.PREFIX_INFO + "Personnel Dossier Unlocked: §f" + c.getShortName() +
-                    " §7(§a+$500 §7| §e+15 Global XP §7| §f" + metCount + "/" + registry.getAllCharacters().size() + " Met§7)");
+            DCMessage.sendInfo(player, "Personnel Dossier Unlocked: &#FFFFFF" + c.getShortName()
+                    + " &#BAE6FD(&#10B981+$500 &#BAE6FD| &#FBBF24+15 Global XP &#BAE6FD| &#FFFFFF"
+                    + metCount + "/" + registry.getAllCharacters().size() + " Met&#BAE6FD)");
             player.playSound(player.getLocation(), Sound.BLOCK_VAULT_INSERT_ITEM, 0.9f, 1.6f);
         }
 
@@ -449,7 +668,35 @@ public class NpcDialogueEngine {
                     player.playSound(player.getLocation(), Sound.ENTITY_ITEM_PICKUP, 1.0f, 1.2f);
                 }
 
-                // 3. Objective satisfied (or no requirement)
+                // 3. Physical map-anchored action check (prevents instant click-to-claim spam)
+                if (stage.hasPhysicalAction() && !isStageActionDone(player, stage)
+                        && !isRewardClaimed(player, c.getId(), stage.getStageNumber())) {
+                    // Auto-satisfy EQUIP_KEYSTONE if player already attuned a Keystone
+                    boolean alreadySatisfied = false;
+                    if (stage.getActionType() == StageActionType.EQUIP_KEYSTONE) {
+                        var teleMgr = DCCosmetics.getInstance().getTeleportationManager();
+                        if (teleMgr != null && teleMgr.getProfile(player).getTier() != KeystoneTier.NONE) {
+                            advanceStageActionProgress(player, c, stage, stage.getActionCount());
+                            alreadySatisfied = true;
+                        }
+                    }
+
+                    if (!alreadySatisfied) {
+                        markStageActivated(player, c.getId(), stage.getStageNumber());
+                        dialogueLine = stage.getDialogueLine();
+                        canClaim = false;
+                        nextContactId = c.getId();
+                        int curProg = getStageActionProgress(player, c.getId(), stage.getStageNumber());
+                        int goal = stage.getActionCount();
+                        String reactive = resolveReactiveQuip(player, c);
+                        sendFormattedDialogue(player, c, dialogueLine, nextContactId, false, stageToClaim, isBw, stage, curProg, goal, reactive);
+                        player.sendActionBar(dc.dcessentials.core.util.ColorUtil.colorize(
+                                "&#FBBF24◆ " + stage.getObjective() + " &8[&#FFFFFF" + curProg + "&7/&f" + goal + "&8]"));
+                        return;
+                    }
+                }
+
+                // 4. Objective satisfied (or no requirement)
                 if (isRewardClaimed(player, c.getId(), stage.getStageNumber())) {
                     dialogueLine = (stage.getCompletionLine() != null && !stage.getCompletionLine().isEmpty()) ?
                             stage.getCompletionLine() : c.getQuote();
@@ -474,30 +721,104 @@ public class NpcDialogueEngine {
             String ambientQuote = (!ambients.isEmpty()) ?
                     ambients.get(ThreadLocalRandom.current().nextInt(ambients.size())) : c.getQuote();
 
-            dialogueLine = ambientQuote + " Focus on your mission: report to " + targetName + ".";
+            dialogueLine = ambientQuote + " Current contact: " + targetName + ".";
 
             // Cross-world alert if target is elsewhere
             checkCrossWorldNavigation(player, targetCharId);
         }
 
-        // Send styled dialogue matching dcnpc.sk exactly
-        sendFormattedDialogue(player, c, dialogueLine, nextContactId, canClaim, stageToClaim, isBw);
+        String reactive = resolveReactiveQuip(player, c);
+        sendFormattedDialogue(player, c, dialogueLine, nextContactId, canClaim, stageToClaim, isBw, null, 0, 0, reactive);
+    }
+
+    private String resolveReactiveQuip(Player player, NpcCharacter c) {
+        if (player == null || c == null) return null;
+
+        // 1. Overheated Keystone reaction
+        var teleMgr = DCCosmetics.getInstance().getTeleportationManager();
+        if (teleMgr != null) {
+            var kp = teleMgr.getProfile(player);
+            if (kp != null && kp.getHeat() >= 80) {
+                if (c.getId().equals("kristoph") || c.getId().equals("lyra") || c.getId().equals("hesper")) {
+                    return "Whoa — your Keystone is smoking at " + kp.getHeat() + "/100🔥! Dunk into water or snow right now!";
+                }
+                return "Step back a second—I can feel your Keystone cooking at " + kp.getHeat() + "/100🔥.";
+            }
+        }
+
+        // 2. Held item reaction (Memory Shards / Emperor trophies / Singularity)
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        if (!hand.getType().isAir() && hand.hasItemMeta()) {
+            var meta = hand.getItemMeta();
+            if (meta != null) {
+                var pdc = meta.getPersistentDataContainer();
+                if (pdc.has(MemoryShardService.MEMORY_SHARD_KEY, org.bukkit.persistence.PersistentDataType.STRING)) {
+                    if (c.getId().equals("corvus")) return "Where did you find that echo from home? Hold onto it.";
+                    if (c.getId().equals("lyra") || c.getId().equals("echo") || c.getId().equals("vael")) {
+                        return "That shard carries pre-attack Sector Null signatures. Absorb it to unlock /lore.";
+                    }
+                }
+                KeystoneTier heldTier = KeystoneDetector.tierOf(hand);
+                if (heldTier == KeystoneTier.LEGENDARY) {
+                    if (c.getId().equals("kristoph") || c.getId().equals("shade")) {
+                        return "Clean Singularity core you're carrying. Handle that lattice carefully.";
+                    }
+                }
+            }
+        }
+
+        // 3. Dimensional / Night / Rain awareness
+        String wName = player.getWorld().getName().toLowerCase(Locale.ROOT);
+        if (c.getSector() == 1 && wName.contains("snow")) {
+            return "Sub-zero wind cuts straight through Sanctuary today — keeps Keystones ice-cold, though.";
+        }
+        if (c.getSector() == 1 && wName.contains("bw")) {
+            return "Everything goes gray during the Void Convergence... stay sharp out in the plaza.";
+        }
+        long time = player.getWorld().getTime();
+        if (player.getWorld().hasStorm() && ThreadLocalRandom.current().nextInt(3) == 0) {
+            return "Rain drowns Imperial scanners — and cools Keystones fast if you stay soaked.";
+        }
+        if (time >= 13500 && time <= 22500 && (c.getId().equals("vane") || c.getId().equals("balthazar") || c.getId().equals("finn"))) {
+            return "Night shift is quiet until Spire shadows cross the wall.";
+        }
+        return null;
+    }
+
+    private void sendFormattedDialogue(Player player, NpcCharacter c, String line, String nextContactId,
+                                       boolean canClaim, int stageNum, boolean isBw) {
+        sendFormattedDialogue(player, c, line, nextContactId, canClaim, stageNum, isBw, null, 0, 0, null);
     }
 
     /**
-     * Sends the exact 3-line dialogue structure from dcnpc.sk with interactive buttons.
+     * Sends concise 2-3 line district-grounded dialogue, optional live task line, and single-row action buttons.
      */
     private void sendFormattedDialogue(Player player, NpcCharacter c, String line, String nextContactId,
-                                       boolean canClaim, int stageNum, boolean isBw) {
+                                       boolean canClaim, int stageNum, boolean isBw,
+                                       NpcStage activeTaskStage, int taskProg, int taskGoal, String reactiveQuip) {
         String worldName = player.getWorld().getName();
 
         // Line 1: Header component with faction badge & click-to-open-dossier
         TextComponent header = registry.getChatHeader(c.getId(), worldName);
         player.spigot().sendMessage(header);
 
-        // Line 2: Dialogue text in #E2F6A8
+        // Optional crisp 1-line reactive hook
+        if (reactiveQuip != null && !reactiveQuip.isBlank()) {
+            String rx = isBw ? DragoncoteColor.stripToGrayscale(reactiveQuip)
+                    : DragoncoteColor.colorize("&#94A3B8  [Reacts] &o\"" + reactiveQuip + "\"");
+            player.sendMessage(rx);
+        }
+
+        // Line 2: Concise dialogue text in #E2F6A8
         String bodyText = isBw ? DragoncoteColor.stripToGrayscale(line) : DragoncoteColor.colorize("<#E2F6A8>\"" + line + "\"");
         player.sendMessage(bodyText);
+
+        // Active physical task prompt (if waiting for world verb completion)
+        if (activeTaskStage != null && activeTaskStage.hasPhysicalAction()) {
+            player.sendMessage(DragoncoteColor.colorize(
+                    "  &#FBBF24◆ Task: &f" + activeTaskStage.getObjective()
+                            + " &8[&#FFFFFF" + taskProg + "&7/&f" + taskGoal + "&8]"));
+        }
 
         // Distance-based smart navigation chat mechanism
         NpcCharacter nextChar = registry.getCharacter(nextContactId);
@@ -525,42 +846,52 @@ public class NpcDialogueEngine {
 
         // If stage is ready to claim, display ONLY the Claim button!
         if (canClaim) {
-            TextComponent btnClaim = new TextComponent(DragoncoteColor.colorize("<#38BDF8>「 <#FCD34D>✦ <#FEF08A>&lClaim Rewards <#38BDF8>」"));
-            btnClaim.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/dcnpc claim " + c.getId() + " " + stageNum));
-            btnClaim.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder("§aClick to open the Mission Rewards vault!").create()));
-            buttonsRow.addExtra(btnClaim);
+            buttonsRow.addExtra(buildChatButton(
+                    "btn_claim_rewards",
+                    "<#38BDF8>「 <#FCD34D>✦ <#FEF08A>&lClaim Rewards <#38BDF8>」",
+                    "/dcnpc claim " + c.getId() + " " + stageNum,
+                    "§aClick to open the Mission Rewards vault!"
+            ));
             player.spigot().sendMessage(buttonsRow);
             return;
         }
 
         // Button 1: [ Track Objective ]
-        TextComponent btnTrack = new TextComponent(DragoncoteColor.colorize("<#38BDF8>「 <#60A5FA>◆ <#BAE6FD>&lTrack Objective <#38BDF8>」  "));
-        btnTrack.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/dcnpc waypoint " + nextContactId));
-        btnTrack.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder("§bTrack waypoint to " + nextName).create()));
-        buttonsRow.addExtra(btnTrack);
+        appendButtonWithGap(buttonsRow, buildChatButton(
+                "btn_track_objective",
+                "<#38BDF8>「 <#60A5FA>◆ <#BAE6FD>&lTrack Objective <#38BDF8>」",
+                "/dcnpc waypoint " + nextContactId,
+                "§bTrack waypoint to " + nextName
+        ));
 
         // Fast Travel Warp Button (if distant)
         String warpAlias = (nextChar != null && nextChar.getBoundWarpAlias() != null) ? nextChar.getBoundWarpAlias() :
                 (nextChar != null && nextChar.getZoneId() != null ? nextChar.getZoneId() : null);
         if (dist > 50.0 && warpAlias != null) {
-            TextComponent btnWarp = new TextComponent(DragoncoteColor.colorize("<#38BDF8>「 <#F59E0B>⚡ <#FDE68A>&lFast Travel <#38BDF8>」  "));
-            btnWarp.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/dcnpc warp " + warpAlias));
-            btnWarp.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder("§eFast travel to " + nextName).create()));
-            buttonsRow.addExtra(btnWarp);
+            appendButtonWithGap(buttonsRow, buildChatButton(
+                    "btn_fast_travel",
+                    "<#38BDF8>「 <#F59E0B>⚡ <#FDE68A>&lFast Travel <#38BDF8>」",
+                    "/dcnpc warp " + warpAlias,
+                    "§eFast travel to " + nextName
+            ));
         }
 
         // Button 2: [ Quest Log ]
-        TextComponent btnLog = new TextComponent(DragoncoteColor.colorize("<#38BDF8>「 <#FCD34D>✦ <#FEF08A>&lQuest Log <#38BDF8>」"));
-        btnLog.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/lore"));
-        btnLog.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder("§eOpen Quest Log").create()));
-        buttonsRow.addExtra(btnLog);
+        appendButtonWithGap(buttonsRow, buildChatButton(
+                "btn_quest_log",
+                "<#38BDF8>「 <#FCD34D>✦ <#FEF08A>&lQuest Log <#38BDF8>」",
+                "/lore",
+                "§eOpen Quest Log"
+        ));
 
         // Button 3: Service Button (if present)
         if (c.getServiceCommand() != null && !c.getServiceCommand().isEmpty()) {
-            TextComponent btnSrv = new TextComponent(DragoncoteColor.colorize("  <#38BDF8>「 <#D946EF>★ <#F0ABFC>&l" + c.getServiceTitle() + " <#38BDF8>」"));
-            btnSrv.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + c.getServiceCommand()));
-            btnSrv.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder("§dOpen " + c.getServiceTitle()).create()));
-            buttonsRow.addExtra(btnSrv);
+            appendButtonWithGap(buttonsRow, buildChatButton(
+                    serviceButtonKey(c.getServiceTitle()),
+                    "<#38BDF8>「 <#D946EF>★ <#F0ABFC>&l" + c.getServiceTitle() + " <#38BDF8>」",
+                    "/" + c.getServiceCommand(),
+                    "§dOpen " + c.getServiceTitle()
+            ));
         }
 
         player.spigot().sendMessage(buttonsRow);
@@ -609,15 +940,23 @@ public class NpcDialogueEngine {
             }
             if (stage.getExecutionCommand() != null && !stage.getExecutionCommand().equalsIgnoreCase("none") && !stage.getExecutionCommand().isEmpty()) {
                 String cmd = stage.getExecutionCommand().replace("%%player%%", player.getName()).replace("%player%", player.getName());
-                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd);
+                for (String sub : cmd.split(";")) {
+                    if (!sub.trim().isEmpty()) {
+                        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), sub.trim());
+                    }
+                }
             }
         }
 
-        // Give XP
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "dce givexp " + player.getName() + " 50");
+        // Give XP cleanly via AdaptHook
+        AdaptHook.giveXp(player, "all", 50.0);
         markStageCompleted(player, c.getId(), stageNum);
         int currentTimelineIdx = getPlayerTimelineIndex(player);
         setPlayerTimelineIndex(player, currentTimelineIdx + 1);
+        var dcXp = DCCosmetics.getInstance().getDcXpService();
+        if (dcXp != null) {
+            dcXp.syncPlayerWatermarks(player, true);
+        }
         saveQuestData();
 
         // Safe celebration particles
@@ -648,34 +987,52 @@ public class NpcDialogueEngine {
         TextComponent buttonsRow = new TextComponent("");
 
         // [ Track Objective ]
-        TextComponent btnTrack = new TextComponent(DragoncoteColor.colorize("<#38BDF8>「 <#60A5FA>◆ <#BAE6FD>&lTrack Objective <#38BDF8>」  "));
-        btnTrack.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/dcnpc waypoint " + nextCharId));
-        btnTrack.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder("§bTrack waypoint to " + nextName).create()));
-        buttonsRow.addExtra(btnTrack);
+        appendButtonWithGap(buttonsRow, buildChatButton(
+                "btn_track_objective",
+                "<#38BDF8>「 <#60A5FA>◆ <#BAE6FD>&lTrack Objective <#38BDF8>」",
+                "/dcnpc waypoint " + nextCharId,
+                "§bTrack waypoint to " + nextName
+        ));
 
         // [ Fast Travel ]
         String warpAlias = (nextChar != null && nextChar.getBoundWarpAlias() != null) ? nextChar.getBoundWarpAlias() :
                 (nextChar != null && nextChar.getZoneId() != null ? nextChar.getZoneId() : null);
         if (warpAlias != null) {
-            TextComponent btnWarp = new TextComponent(DragoncoteColor.colorize("<#38BDF8>「 <#F59E0B>⚡ <#FDE68A>&lFast Travel <#38BDF8>」  "));
-            btnWarp.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/dcessentials:warp " + warpAlias));
-            btnWarp.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder("§eFast travel to " + nextZone).create()));
-            buttonsRow.addExtra(btnWarp);
+            appendButtonWithGap(buttonsRow, buildChatButton(
+                    "btn_fast_travel",
+                    "<#38BDF8>「 <#F59E0B>⚡ <#FDE68A>&lFast Travel <#38BDF8>」",
+                    "/dcessentials:warp " + warpAlias,
+                    "§eFast travel to " + nextZone
+            ));
         }
 
         // [ Quest Log ]
-        TextComponent btnLog = new TextComponent(DragoncoteColor.colorize("<#38BDF8>「 <#FCD34D>✦ <#FEF08A>&lQuest Log <#38BDF8>」"));
-        btnLog.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/lore"));
-        btnLog.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder("§eOpen Quest Log").create()));
-        buttonsRow.addExtra(btnLog);
+        appendButtonWithGap(buttonsRow, buildChatButton(
+                "btn_quest_log",
+                "<#38BDF8>「 <#FCD34D>✦ <#FEF08A>&lQuest Log <#38BDF8>」",
+                "/lore",
+                "§eOpen Quest Log"
+        ));
 
         player.spigot().sendMessage(buttonsRow);
     }
 
-    private void giveMoney(Player player, long amount) {
-        // Vault / CMI Console fallback
+    public void giveMoney(Player player, long amount) {
+        if (player == null || amount <= 0) return;
+        // Prefer Vault Economy directly (prevents CMI + Essentials double-payout!)
+        try {
+            if (Bukkit.getPluginManager().isPluginEnabled("Vault")) {
+                Class<?> econClass = Class.forName("net.milkbowl.vault.economy.Economy");
+                var rsp = Bukkit.getServicesManager().getRegistration(econClass);
+                if (rsp != null && rsp.getProvider() != null) {
+                    Object econ = rsp.getProvider();
+                    econClass.getMethod("depositPlayer", org.bukkit.OfflinePlayer.class, double.class)
+                            .invoke(econ, player, (double) amount);
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {}
         Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "cmi money give " + player.getName() + " " + amount);
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "eco give " + player.getName() + " " + amount);
     }
 
     private boolean isSanctuarySpawnWorld(String worldName) {
@@ -713,9 +1070,12 @@ public class NpcDialogueEngine {
         player.sendActionBar("§c§lNavigation: " + targetChar.getShortName() + " is in " + targetDisplayName + "!");
 
         TextComponent msg = new TextComponent(DragoncoteColor.PREFIX_INFO + "Objective §f" + targetChar.getShortName() + " §7is across dimensions in §c" + targetDisplayName + "§7. ");
-        TextComponent warpButton = new TextComponent(DragoncoteColor.colorize("<#38BDF8>&l[⚡ Click to Warp]"));
-        warpButton.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + tpCmd));
-        warpButton.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder("§aClick to warp across dimensions to §f" + targetDisplayName).create()));
+        TextComponent warpButton = buildChatButton(
+                "btn_fast_travel",
+                "<#38BDF8>&l[⚡ Click to Warp]",
+                "/" + tpCmd,
+                "§aClick to warp across dimensions to §f" + targetDisplayName
+        );
 
         msg.addExtra(warpButton);
         player.spigot().sendMessage(msg);
@@ -820,6 +1180,34 @@ public class NpcDialogueEngine {
 
         npc.getNavigator().setTarget(targetDest);
         player.sendMessage(DragoncoteColor.PREFIX_INFO + "§f" + npc.getName() + " §7is moving forward to the objective.");
+    }
+
+    private static TextComponent buildChatButton(String iaKey, String fallbackLegacyText, String command, String hoverText) {
+        String glyph = FontImageUtil.getGlyph(iaKey);
+        TextComponent btn;
+        if (glyph != null && !glyph.isEmpty() && !glyph.startsWith(":")) {
+            btn = new TextComponent(glyph);
+            btn.setColor(net.md_5.bungee.api.ChatColor.WHITE);
+            btn.setBold(false);
+            btn.setItalic(false);
+        } else {
+            btn = new TextComponent(DragoncoteColor.colorize(fallbackLegacyText));
+        }
+        btn.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command));
+        btn.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new ComponentBuilder(hoverText).create()));
+        return btn;
+    }
+
+    private static void appendButtonWithGap(TextComponent row, TextComponent button) {
+        if (row.getExtra() != null && !row.getExtra().isEmpty()) {
+            row.addExtra(new TextComponent(" "));
+        }
+        row.addExtra(button);
+    }
+
+    private static String serviceButtonKey(String title) {
+        if (title == null || title.isBlank()) return "btn_srv_service";
+        return "btn_srv_" + title.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_");
     }
 
     private void playSpeechAudio(Player player) {
