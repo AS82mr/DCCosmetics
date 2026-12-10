@@ -12,6 +12,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -397,6 +398,19 @@ public final class KeystoneLoreTokens {
         DCCosmetics plugin = DCCosmetics.getInstance();
         if (plugin == null || !plugin.isEnabled()) return;
 
+        // Creative/Spectator cursors live client-side; calling updateInventory() sends Carried=AIR and deletes dragged items
+        GameMode initialMode = player.getGameMode();
+        if (initialMode == GameMode.CREATIVE || initialMode == GameMode.SPECTATOR) {
+            if (player.getOpenInventory().getTopInventory().getHolder() instanceof KeystoneMenu menu) {
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (player.isOnline() && player.getOpenInventory().getTopInventory().getHolder() instanceof KeystoneMenu m) {
+                        m.refresh();
+                    }
+                });
+            }
+            return;
+        }
+
         UUID uuid = player.getUniqueId();
         if (PENDING_REFRESH.containsKey(uuid)) {
             return;
@@ -409,6 +423,9 @@ public final class KeystoneLoreTokens {
             if (player.getOpenInventory().getTopInventory().getHolder() instanceof KeystoneMenu menu) {
                 menu.refresh();
             }
+
+            GameMode curMode = player.getGameMode();
+            if (curMode == GameMode.CREATIVE || curMode == GameMode.SPECTATOR) return;
 
             // Only bake into player inventory slots when cursor is empty to prevent HashedStack cursor desync
             if (!player.getItemOnCursor().getType().isAir()) return;
@@ -425,19 +442,27 @@ public final class KeystoneLoreTokens {
                 ItemStack st = contents[i];
                 if (st == null || st.getType().isAir()) continue;
                 if (KeystoneDetector.isKeystone(st)) {
+                    ItemMeta beforeMeta = st.getItemMeta();
                     if (reg != null) {
                         reg.updateItemToLatest(st);
                     }
                     applyToStack(st, player, kProfile);
-                    player.getInventory().setItem(i, st);
-                    modified = true;
+                    ItemMeta afterMeta = st.getItemMeta();
+                    if (!java.util.Objects.equals(beforeMeta, afterMeta)) {
+                        player.getInventory().setItem(i, st);
+                        modified = true;
+                    }
                 } else if (reg != null && reg.isDCEItem(st)) {
+                    ItemMeta beforeMeta = st.getItemMeta();
                     boolean itemModified = reg.updateItemToLatest(st);
                     String id = reg.getItemId(st);
                     DCEItem master = id != null ? reg.getItem(id) : null;
                     if (master != null && itemUsesMcTokens(master)) {
                         TooltipRenderer.renderItem(master, st, scrollReg, TooltipMode.COMPACT, player);
-                        itemModified = true;
+                        ItemMeta afterMeta = st.getItemMeta();
+                        if (!java.util.Objects.equals(beforeMeta, afterMeta)) {
+                            itemModified = true;
+                        }
                     }
                     if (itemModified) {
                         player.getInventory().setItem(i, st);

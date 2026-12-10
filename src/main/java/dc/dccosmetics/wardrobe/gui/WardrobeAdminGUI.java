@@ -51,9 +51,9 @@ public class WardrobeAdminGUI implements Listener {
             ChatColor.GRAY + "Click to spawn particles around",
             ChatColor.GRAY + "the configured wardrobe region boundaries."));
 
-        inv.setItem(15, createItem(Material.COMMAND_BLOCK, ChatColor.GRAY + "Studio (Chat)",
-            ChatColor.GRAY + "Opens the HUD studio panel",
-            ChatColor.GRAY + "in chat for fine-tuning panel positions.",
+        inv.setItem(15, createItem(Material.COMMAND_BLOCK, ChatColor.AQUA + "Wardrobe Studio",
+            ChatColor.GRAY + "Opens the single-window 54-slot Wardrobe",
+            ChatColor.GRAY + "Studio GUI (Presets, Copy/Paste, Live Nudge).",
             ChatColor.DARK_GRAY + "Command: /wardrobe studio"));
 
         player.openInventory(inv);
@@ -107,9 +107,10 @@ public class WardrobeAdminGUI implements Listener {
                 player.closeInventory();
                 highlightRegion(player);
                 break;
+            case "Wardrobe Studio":
             case "Studio (Chat)":
                 player.closeInventory();
-                player.performCommand("wardrobe studio");
+                DCCosmetics.getInstance().getWardrobeManager().getStudioGUI().open(player);
                 break;
         }
     }

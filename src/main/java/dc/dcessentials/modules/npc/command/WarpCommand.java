@@ -42,6 +42,11 @@ public class WarpCommand implements CommandExecutor, TabCompleter {
         }
 
         Player player = (Player) sender;
+        var abyssalMgr = dc.dccosmetics.DCCosmetics.getInstance().getAbyssalManager();
+        if (abyssalMgr != null && abyssalMgr.getConfig().isBlockTeleports() && abyssalMgr.isRestrictedInAbyssal(player)) {
+            DCMessage.sendError(player, "Fast travel warps are sealed inside the Abyssal Dream!");
+            return true;
+        }
         String cmdName = command.getName().toLowerCase();
 
         // Handle /setwarp <name>

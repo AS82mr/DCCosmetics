@@ -90,8 +90,8 @@ public class RngManager {
         registerDrop("general", "gen_mystery_relic", "&#A855F7&lMeow Tag Voucher", Material.NAME_TAG, 0.05, 8000,
                 "dce give %player% meowtag 1", "DCE_ITEM", "meowtag", 1, 1, true);
 
-        registerDrop("overworld", "ow_undead_crest", "&#55FFFF&lWarbound Rare Helm", Material.DIAMOND_HELMET, 0.025, 12000,
-                "dce give %player% combat_rare_helmet 1", "DCE_ITEM", "combat_rare_helmet", 1, 1, true);
+        registerDrop("overworld", "ow_undead_crest", "&#38BDF8&lTesseract Energy Reserve", Material.AMETHYST_SHARD, 0.03, 10000,
+                "dce give %player% tesseract_cube 2", "DCE_ITEM", "tesseract_cube", 2, 1, true);
         registerDrop("overworld", "ow_arachnid_silk", "&#F59E0B&lChrono Ember Cache", Material.BLAZE_POWDER, 0.04, 8000,
                 "dce give %player% chrono_ember 2", "DCE_ITEM", "chrono_ember", 2, 1, true);
 
@@ -114,8 +114,8 @@ public class RngManager {
 
         registerDrop("lowercity", "lc_emperor_blade", "&#FFAA00&lVoid Sovereign Greatsword", Material.NETHERITE_SWORD, 0.04, 30000,
                 "dce give %player% void_sovereign_blade 1", "DCE_ITEM", "void_sovereign_blade", 1, 1, true);
-        registerDrop("lowercity", "lc_cyber_visor", "&#AA00AA&lCombat Epic Visor", Material.NETHERITE_HELMET, 0.09, 15000,
-                "dce give %player% combat_epic_helmet 1", "DCE_ITEM", "combat_epic_helmet", 1, 1, true);
+        registerDrop("lowercity", "lc_cyber_visor", "&#8A00FF&lCrystal Infusion Catalyst", Material.AMETHYST_SHARD, 0.09, 15000,
+                "dce give %player% infusion_catalyst 1", "DCE_ITEM", "infusion_catalyst", 1, 1, true);
         registerDrop("lowercity", "lc_sovereign_seal", "&#EC4899&lSovereign Seal Cache (x2)", Material.PRISMARINE_CRYSTALS, 0.14, 10000,
                 "dce give %player% sovereign_seal_fragment 2", "DCE_ITEM", "sovereign_seal_fragment", 2, 1, true);
         registerDrop("lowercity", "lc_memory_shard", "&#C084FC&lCorvus Memory Shard", Material.RECOVERY_COMPASS, 0.08, 12000,
@@ -136,8 +136,8 @@ public class RngManager {
         registerDrop("mining", "mine_ancient_core", "&#FFAA00&lChronon Excavator Pickaxe", Material.NETHERITE_PICKAXE, 0.025, 28000,
                 "dce give %player% chronon_pickaxe 1", "DCE_ITEM", "chronon_pickaxe", 1, 1, true);
 
-        registerDrop("farming", "farm_botanical_elixir", "&#A3E635&lHarvest Charm Relic", Material.HONEY_BOTTLE, 0.05, 8000,
-                "dce give %player% harvest_charm 1", "DCE_ITEM", "harvest_charm", 1, 1, true);
+        registerDrop("farming", "farm_botanical_elixir", "&#A3E635&lChrono Ember Bundle", Material.BLAZE_POWDER, 0.05, 8000,
+                "dce give %player% chrono_ember 2", "DCE_ITEM", "chrono_ember", 2, 1, true);
 
         registerDrop("fishing", "fish_abyssal_pearl", "&#FFAA00&lTidesworn Chronon Rod", Material.FISHING_ROD, 0.04, 22000,
                 "dce give %player% tidesworn_rod 1", "DCE_ITEM", "tidesworn_rod", 1, 1, true);

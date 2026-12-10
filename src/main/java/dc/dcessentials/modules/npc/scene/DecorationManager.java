@@ -2,14 +2,14 @@ package dc.dcessentials.modules.npc.scene;
 
 import dc.dccosmetics.DCCosmetics;
 import dc.dcessentials.modules.npc.NpcCanonManager;
+import dc.dcessentials.modules.npc.backend.NpcVisualBackend.SignedSkinVariant;
+import dc.dcessentials.modules.npc.backend.PhoenixNpcBackend;
 import dc.dcessentials.modules.npc.behavior.NpcBehaviorController;
 import dc.dcessentials.modules.npc.model.DecorationNpc;
-import dc.dcessentials.modules.npc.model.NpcBehaviorProfile;
+import dc.dcessentials.modules.npc.model.NpcAnchorSpec;
+import dc.dcessentials.modules.npc.model.NpcEngineMode;
 import dc.dcessentials.modules.npc.skin.SkinProcessor;
 import dc.dcessentials.modules.npc.util.DragoncoteColor;
-import net.citizensnpcs.api.CitizensAPI;
-import net.citizensnpcs.api.npc.NPC;
-import net.citizensnpcs.trait.LookClose;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -17,7 +17,6 @@ import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 
 import java.io.File;
@@ -27,10 +26,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Manages out-of-storyline Decoration / Ambient DCNPCs.
- * Persisted in plugins/DCEssentials/npc/decorations.yml and backed by Citizens NPCs
- * with full Skin, ModelEngine, Smart Animation, Patrol Path, and Multi-World parity
- * without any storyline stages, quests, prerequisites, or rewards.
+ * Manages out-of-storyline Decoration / Ambient DCNPCs backed cleanly by PhoenixNPCs
+ * ({@link PhoenixNpcBackend#GROUP_DECO}) with Skin, ModelEngine, Multi-World Spawn Sync,
+ * and click ambient speech bubbles without any Citizens server-entity overhead.
  */
 public class DecorationManager {
 
@@ -69,7 +67,7 @@ public class DecorationManager {
                 }
             }
         }
-        DCCosmetics.getInstance().getLogger().info("[DecorationManager] Loaded " + decorations.size() + " out-of-storyline Decoration NPCs.");
+        DCCosmetics.getInstance().getLogger().info("[DecorationManager] Loaded " + decorations.size() + " Decoration NPCs (PhoenixNPCs).");
     }
 
     public void save() {
@@ -87,7 +85,9 @@ public class DecorationManager {
 
     public DecorationNpc getDecoration(String id) {
         if (id == null) return null;
-        return decorations.get(id.toLowerCase());
+        String clean = stripMirrorSuffix(id).replaceFirst("^deco_", "");
+        DecorationNpc exact = decorations.get(id.toLowerCase());
+        return exact != null ? exact : decorations.get(clean.toLowerCase());
     }
 
     public Collection<DecorationNpc> getAllDecorations() {
@@ -113,46 +113,18 @@ public class DecorationManager {
     public boolean deleteDecoration(String id) {
         DecorationNpc deco = decorations.remove(id.toLowerCase());
         if (deco == null) return false;
-        destroyCitizensInstances(deco.getId());
+        removePhoenixInstances(deco.getId());
         save();
         return true;
     }
 
-    public void destroyCitizensInstances(String decoId) {
-        if (CitizensAPI.getPlugin() == null || !CitizensAPI.hasImplementation()) return;
-        List<NPC> toRemove = new ArrayList<>();
-        for (NPC npc : CitizensAPI.getNPCRegistry()) {
-            if (npc.data().has("dcnpc_deco_id")
-                    && npc.data().get("dcnpc_deco_id").toString().equalsIgnoreCase(decoId)) {
-                toRemove.add(npc);
-            }
-        }
-        for (NPC npc : toRemove) {
-            try { npc.destroy(); } catch (Throwable ignored) {}
-        }
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "citizens save");
-    }
-
-    public List<NPC> findInstances(String decoId) {
-        List<NPC> list = new ArrayList<>();
-        if (CitizensAPI.getPlugin() == null || !CitizensAPI.hasImplementation()) return list;
-        for (NPC npc : CitizensAPI.getNPCRegistry()) {
-            if (npc.data().has("dcnpc_deco_id")
-                    && npc.data().get("dcnpc_deco_id").toString().equalsIgnoreCase(decoId)) {
-                list.add(npc);
-            }
-        }
-        return list;
-    }
-
-    public NPC findInstanceInWorld(String decoId, String worldName) {
-        for (NPC npc : findInstances(decoId)) {
-            Location loc = (npc.isSpawned() && npc.getEntity() != null) ? npc.getEntity().getLocation() : npc.getStoredLocation();
-            if (loc != null && loc.getWorld() != null && loc.getWorld().getName().equalsIgnoreCase(worldName)) {
-                return npc;
-            }
-        }
-        return null;
+    public void removePhoenixInstances(String decoId) {
+        var backend = DCCosmetics.getInstance().getPhoenixNpcBackend();
+        if (backend == null || !backend.isAvailable()) return;
+        String base = "deco_" + decoId.toLowerCase(Locale.ROOT);
+        backend.removeAnchor(base);
+        backend.removeAnchor(base + "__snow");
+        backend.removeAnchor(base + "__bw");
     }
 
     public void syncAllDecorations() {
@@ -162,7 +134,10 @@ public class DecorationManager {
     }
 
     public void syncDecorationInstances(DecorationNpc deco) {
-        if (deco == null || CitizensAPI.getPlugin() == null || !CitizensAPI.hasImplementation()) return;
+        if (deco == null) return;
+        var backend = DCCosmetics.getInstance().getPhoenixNpcBackend();
+        if (backend == null || !backend.isAvailable()) return;
+
         Location anchor = deco.getAnchorLocation();
         if (anchor == null || anchor.getWorld() == null) return;
 
@@ -174,55 +149,47 @@ public class DecorationManager {
             targetWorlds.add(anchorWorld);
         }
 
-        // Remove instances from worlds no longer targeted
-        for (NPC existing : findInstances(deco.getId())) {
-            Location loc = (existing.isSpawned() && existing.getEntity() != null) ? existing.getEntity().getLocation() : existing.getStoredLocation();
-            String wName = (loc != null && loc.getWorld() != null) ? loc.getWorld().getName() : "";
-            boolean keep = targetWorlds.stream().anyMatch(tw -> tw.equalsIgnoreCase(wName));
-            if (!keep) {
-                try { existing.destroy(); } catch (Throwable ignored) {}
-            }
-        }
-
-        // Spawn or update each world's instance
-        for (String wName : targetWorlds) {
-            World w = canonManager != null ? canonManager.getOrLoadWorld(wName) : Bukkit.getWorld(wName);
-            if (w == null) continue;
-            Location targetLoc = new Location(w, anchor.getX(), anchor.getY(), anchor.getZ(), anchor.getYaw(), anchor.getPitch());
-
-            NPC npc = findInstanceInWorld(deco.getId(), wName);
-            if (npc == null) {
-                npc = CitizensAPI.getNPCRegistry().createNPC(EntityType.PLAYER, org.bukkit.ChatColor.stripColor(DragoncoteColor.colorize(deco.getDisplayName())));
-                npc.data().setPersistent("dcnpc_deco_id", deco.getId());
-                npc.data().setPersistent("dcnpc_mode", "deco");
-                npc.spawn(targetLoc);
-            } else if (!npc.isSpawned()) {
-                npc.spawn(targetLoc);
-            } else {
-                npc.getNavigator().cancelNavigation();
-                npc.teleport(targetLoc, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-            }
-
-            applyDecorationVisuals(npc, deco, wName);
-        }
-
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "citizens save");
-    }
-
-    public void applyDecorationVisuals(NPC npc, DecorationNpc deco, String worldName) {
-        if (npc == null || deco == null || !npc.isSpawned() || npc.getEntity() == null) return;
-        npc.data().setPersistent("dcnpc_deco_id", deco.getId());
-        npc.getOrAddTrait(LookClose.class).lookClose(true);
-
+        SignedSkinVariant skin = SignedSkinVariant.EMPTY;
         if (skinProcessor != null) {
-            skinProcessor.applyProfileSkin(npc, worldName, deco.getSkinId(), deco.getFallbackSkinName(), deco.getProfile().getSkinRevision());
+            String[] p = skinProcessor.getSignedSkin(deco.getSkinId(), "spawn_main");
+            String[] s = skinProcessor.getSignedSkin(deco.getSkinId(), "spawn_snow");
+            String[] b = skinProcessor.getSignedSkin(deco.getSkinId(), "spawn_bw");
+            skin = new SignedSkinVariant(
+                    p != null ? p[0] : "", p != null ? p[1] : "",
+                    s != null ? s[0] : "", s != null ? s[1] : "",
+                    b != null ? b[0] : "", b != null ? b[1] : ""
+            );
         }
-        if (canonManager != null) {
-            canonManager.configureHologramTag(npc, deco.isShowNameplate() ? deco.getDisplayName() : null, worldName);
-            canonManager.applyProfileEngine(npc, deco.getProfile(), deco.getId(), deco.getSkinId(), deco.getFallbackSkinName());
-        }
-        if (behaviorController != null && deco.getProfile().isModelEngine()) {
-            behaviorController.applyInitialModelAnimation(npc, deco.getProfile());
+
+        String baseAnchorId = "deco_" + deco.getId().toLowerCase(Locale.ROOT);
+        for (String wName : targetWorlds) {
+            World w = Bukkit.getWorld(wName);
+            if (w == null) continue;
+            String suffix = "";
+            if (!wName.equalsIgnoreCase(anchorWorld)) {
+                suffix = wName.toLowerCase(Locale.ROOT).contains("snow") ? "__snow" : "__bw";
+            }
+            NpcAnchorSpec spec = new NpcAnchorSpec(
+                    baseAnchorId + suffix,
+                    deco.getId(),
+                    "deco",
+                    wName,
+                    wName,
+                    anchor.getX(),
+                    anchor.getY(),
+                    anchor.getZ(),
+                    anchor.getYaw(),
+                    anchor.getPitch()
+            );
+            spec.setEngineMode(deco.getProfile().isModelEngine()
+                    ? (deco.getProfile().getBakedModelId() != null ? NpcEngineMode.MODEL_ENGINE_BAKED : NpcEngineMode.MODEL_ENGINE_DYNAMIC)
+                    : NpcEngineMode.PLAYER);
+            spec.setModelId(deco.getProfile().resolveEffectiveModelId(wName.toLowerCase(Locale.ROOT).contains("bw")));
+            spec.setIdleAnimation(deco.getProfile().getFixedAnimation());
+            spec.setLookAtPlayer(true);
+
+            String label = deco.isShowNameplate() ? deco.getDisplayName() : "&f";
+            backend.upsertAnchor(spec, label, PhoenixNpcBackend.GROUP_DECO, skin, null, null);
         }
     }
 
@@ -230,12 +197,19 @@ public class DecorationManager {
         DecorationNpc deco = getDecoration(decoId);
         if (deco == null) return;
         long now = System.currentTimeMillis();
-        if (now - talkCooldown.getOrDefault(player.getUniqueId(), 0L) < 400L) return;
+        long elapsed = now - talkCooldown.getOrDefault(player.getUniqueId(), 0L);
+        if (elapsed < 2000L) {
+            if (elapsed >= 400L) {
+                double waitSec = Math.max(0.1, (2000L - elapsed) / 1000.0);
+                player.sendActionBar(dc.dcessentials.core.util.ColorUtil.toComponent(
+                        "&#FDE047Wait " + String.format(Locale.US, "%.1fs", waitSec) + " before interacting again."));
+            }
+            return;
+        }
         talkCooldown.put(player.getUniqueId(), now);
 
         List<String> lines = deco.getAmbientLines();
         if (lines.isEmpty()) {
-            // Fall back to gentle non-intrusive reaction if no lines set
             player.spawnParticle(Particle.HAPPY_VILLAGER, player.getLocation().clone().add(0, 1.5, 0), 4, 0.25, 0.25, 0.25, 0);
             player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.6f, 1.5f);
             return;
@@ -248,7 +222,25 @@ public class DecorationManager {
                 ? DragoncoteColor.stripToGrayscale(prefix + " &7\" " + quote + "\"")
                 : DragoncoteColor.colorize(prefix + " &f➜ <#E2F6A8>\"" + quote + "\"");
         player.sendMessage(msg);
+
+        // Show message-only custom speech bubble slides on PhoenixNPCs interaction
+        var backend = DCCosmetics.getInstance().getPhoenixNpcBackend();
+        if (backend != null && backend.isAvailable()) {
+            String base = "deco_" + deco.getId().toLowerCase(Locale.ROOT);
+            String targetId = wName.contains("snow") && backend.hasAnchor(base + "__snow") ? base + "__snow"
+                    : (isBw && backend.hasAnchor(base + "__bw") ? base + "__bw" : base);
+            var slides = dc.dcessentials.modules.npc.backend.SpeechBubbleRenderer.buildOverheadBubbleSlides(
+                    dc.dcessentials.modules.npc.model.NpcFactionTheme.resolveBubbleTheme(null, player.getWorld().getName(), null), quote, isBw);
+            if (!backend.speakSlides(targetId, player, slides)) {
+                backend.speak(targetId, player, DragoncoteColor.colorize(quote), 4);
+            }
+        }
         player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_HIT, 0.6f, 1.5f);
+    }
+
+    private static String stripMirrorSuffix(String raw) {
+        if (raw == null) return "";
+        return raw.replaceFirst("__(snow|bw)$", "");
     }
 
     private boolean isSpawnDimension(String worldName) {

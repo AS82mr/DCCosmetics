@@ -689,9 +689,9 @@ public class ProfileGUI implements DceGui {
                 }
                 lore.add(" ");
                 lore.add("&#C084FCClick to open Clearance Matrix (/level)!");
-                setCardHead(slot, GuiHeadCatalog.PROFILE_CLEARANCE,
+                inventory.setItem(slot, GuiHeadCatalog.createClearanceEmblem(
                         "&#C084FC&lOperative Progression" + titleSuffix,
-                        lore, false);
+                        lore, false));
             }
             case "VAULTS_CARD" -> {
                 vaultCardSlots.add(slot);
@@ -762,14 +762,25 @@ public class ProfileGUI implements DceGui {
 
         ItemStack item;
         if (matString.equalsIgnoreCase("head;{target}") || matString.equalsIgnoreCase("playerhead;{target}")) {
-            item = new ItemStack(Material.PLAYER_HEAD);
-            SkullMeta meta = (SkullMeta) item.getItemMeta();
-            if (meta != null) {
-                meta.setOwningPlayer(target);
-                meta.displayName(ColorUtil.toItemComponent(name));
-                meta.lore(ColorUtil.toItemLore(lore));
-                meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
-                item.setItemMeta(meta);
+            if (target == null || dc.dcessentials.modules.diagnostics.SandboxContext.isSandboxUuid(target.getUniqueId())) {
+                item = HeadUtil.getCustomHead(dc.dcessentials.core.gui.GuiHeadCatalog.HUB_CUBE);
+                ItemMeta meta = item.getItemMeta();
+                if (meta != null) {
+                    meta.displayName(ColorUtil.toItemComponent(name));
+                    meta.lore(ColorUtil.toItemLore(lore));
+                    meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+                    item.setItemMeta(meta);
+                }
+            } else {
+                item = new ItemStack(Material.PLAYER_HEAD);
+                SkullMeta meta = (SkullMeta) item.getItemMeta();
+                if (meta != null) {
+                    meta.setOwningPlayer(target);
+                    meta.displayName(ColorUtil.toItemComponent(name));
+                    meta.lore(ColorUtil.toItemLore(lore));
+                    meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+                    item.setItemMeta(meta);
+                }
             }
         } else if (matString.startsWith("head;") || matString.startsWith("basehead-")) {
             item = HeadUtil.getCustomHead(matString);
@@ -889,6 +900,23 @@ public class ProfileGUI implements DceGui {
 
             String equipKey = equipmentSlotMap.get(slot);
             ItemStack equipped = targetProfile.getEquipment(equipKey);
+
+            var abyssalMgr = DCCosmetics.getInstance().getAbyssalManager();
+            if (abyssalMgr != null && abyssalMgr.isRestrictedInAbyssal(clicker)) {
+                // Allow read-only inspection of an already-equipped Keystone without removing/swapping it
+                if ("keystone".equalsIgnoreCase(equipKey) && clickType.isLeftClick()
+                        && equipped != null && equipped.getType() != Material.AIR
+                        && detectKeystoneTier(equipped) != null
+                        && (clicker.getItemOnCursor() == null || clicker.getItemOnCursor().getType().isAir())) {
+                    GemShopGuiFrame.navigate(clicker, "Profile",
+                            () -> new ProfileGUI(clicker, target).getInventory(),
+                            new KeystoneMenu(clicker).getInventory());
+                    return;
+                }
+                clicker.sendMessage(dc.dcessentials.core.util.DCMessage.warning("Your equipped Accessories & Keystone are soul-bound while inside the Abyssal Dream!"));
+                clicker.playSound(clicker.getLocation(), Sound.BLOCK_ANVIL_LAND, 0.35f, 1.55f);
+                return;
+            }
 
             if (equipped != null && equipped.getType() != Material.AIR) {
                 ItemStack cursor = clicker.getItemOnCursor();

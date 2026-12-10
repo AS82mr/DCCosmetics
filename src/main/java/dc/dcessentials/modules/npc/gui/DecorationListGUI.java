@@ -88,7 +88,7 @@ public class DecorationListGUI implements Listener {
                     "§a▶ Click the Emerald below to spawn your first one!"));
         }
 
-        inv.setItem(45, makeItem(Material.ARROW, "§c§l◀ Back to District Tracker"));
+        inv.setItem(45, makeItem(Material.ARROW, "§c§l◀ Back to NPC Studio"));
         inv.setItem(47, makeItem(Material.EMERALD,
                 "§a§l[+] Create Decoration NPC Here",
                 "§7Spawns a new out-of-storyline Decoration NPC",
@@ -123,8 +123,12 @@ public class DecorationListGUI implements Listener {
             return;
         }
         if (slot == 45) {
-            if (trackerGUI != null) trackerGUI.open(player);
-            else player.closeInventory();
+            if (dc.dccosmetics.DCCosmetics.getInstance() != null
+                    && dc.dccosmetics.DCCosmetics.getInstance().getNpcPlacementStudioGUI() != null) {
+                dc.dccosmetics.DCCosmetics.getInstance().getNpcPlacementStudioGUI().open(player);
+            } else {
+                player.closeInventory();
+            }
             return;
         }
         if (slot == 47) {

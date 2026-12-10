@@ -14,7 +14,8 @@ public enum VenueZoneType {
     CLUB_LOUNGE("Club Lounge", "lounge"),
     STRIPCLUB("Velvet Club", "stripclub"),
     CASINO_MAIN("Casino Floor", "casino"),
-    VIP_LOUNGE("VIP Lounge", "vip_lounge");
+    VIP_LOUNGE("VIP Lounge", "vip_lounge"),
+    SLUMS("LowerCity Slums", "slums");
 
     private final String displayName;
     private final String shortKey;
@@ -38,6 +39,7 @@ public enum VenueZoneType {
             case "stripclub", "velvet", "vipclub" -> STRIPCLUB;
             case "casino", "casino_main", "main" -> CASINO_MAIN;
             case "vip", "vip_lounge", "vipcasino" -> VIP_LOUNGE;
+            case "slums", "slums_main", "undercity" -> SLUMS;
             default -> {
                 for (VenueZoneType t : values()) {
                     if (t.name().equalsIgnoreCase(norm) || t.shortKey.equalsIgnoreCase(norm)) {

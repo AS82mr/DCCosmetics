@@ -57,6 +57,16 @@ public class TeleportGate {
     public boolean preCheck(Player player, TeleportCause cause, Location from, Location to) {
         if (player == null || !player.isOnline()) return true;
 
+        var abyssalMgr = DCCosmetics.getInstance().getAbyssalManager();
+        if (abyssalMgr != null
+                && abyssalMgr.getConfig().isBlockTeleports()
+                && abyssalMgr.isRestrictedInAbyssal(player)
+                && !abyssalMgr.isInternalTransit(player)) {
+            player.playSound(player.getLocation(), Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, 0.85f, 0.62f);
+            DCMessage.sendError(player, "Spatial anchors are scrambled inside the Abyssal Dream! Locate an &#FFFFFFExit Mirror &#FCA5A5to return.");
+            return false;
+        }
+
         // 1. Peek active command context: Free commands (/spawn, /warp, /pwarp, /back) remain usable even while overloaded
         TeleportContext ctx = manager.peekContext(player);
         if (ctx != null && ctx.type() == TeleportContext.Type.FREE_COMMAND) {
@@ -86,7 +96,7 @@ public class TeleportGate {
         if (profile.isOverloaded()) {
             manager.consumeContext(player);
             player.playSound(player.getLocation(), Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, 1.0f, 0.5f);
-            DCMessage.sendError(player, "Keystone Matrix OVERLOADED (&#FFFFFF" + profile.getHeat()
+            DCMessage.sendError(player, "Keystone Matrix Overloaded (&#FFFFFF" + profile.getHeat()
                     + "/100 🔥&#EF4444)! Cool your Heat to &#FFFFFF≤" + effClearBelow
                     + " &#EF4444before warping (free warps like &#FFFFFF/spawn &#EF4444& &#FFFFFF/warp &#EF4444still work).");
             return false;
@@ -115,7 +125,7 @@ public class TeleportGate {
         int effClearBelow = manager.getEffectiveOverloadClearBelow(player);
         if (profile.isOverloaded()) {
             player.playSound(player.getLocation(), Sound.BLOCK_RESPAWN_ANCHOR_DEPLETE, 0.9f, 0.5f);
-            DCMessage.sendError(player, "Keystone Matrix OVERLOADED (&#FFFFFF" + profile.getHeat()
+            DCMessage.sendError(player, "Keystone Matrix Overloaded (&#FFFFFF" + profile.getHeat()
                     + "/100 🔥&#EF4444)! Abilities are locked until Heat cools to &#FFFFFF≤"
                     + effClearBelow + "&#EF4444.");
             return false;

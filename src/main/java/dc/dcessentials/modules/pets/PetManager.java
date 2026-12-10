@@ -954,6 +954,15 @@ public class PetManager implements Listener {
         }
     }
 
+    public void unloadSandboxProfile(UUID uuid) {
+        if (uuid != null && dc.dcessentials.modules.diagnostics.SandboxContext.isSandboxUuid(uuid)) {
+            skillXpBaselines.remove(uuid);
+            bloodlustUntilMap.remove(uuid);
+            minerAegisCooldownMap.remove(uuid);
+            playerDataMap.remove(uuid);
+        }
+    }
+
     // =========================================================================
     // DATABASE PERSISTENCE
     // =========================================================================
@@ -962,6 +971,7 @@ public class PetManager implements Listener {
         if (player == null) return;
         UUID uuid = player.getUniqueId();
         PlayerPetData data = getData(uuid);
+        if (dc.dcessentials.modules.diagnostics.SandboxContext.isSandboxUuid(uuid)) return;
         var db = plugin.getDatabaseManager();
         if (db == null) return;
 
@@ -1020,7 +1030,7 @@ public class PetManager implements Listener {
     }
 
     public void savePlayerAsync(PlayerPetData data) {
-        if (data == null) return;
+        if (data == null || dc.dcessentials.modules.diagnostics.SandboxContext.isSandboxUuid(data.getPlayerUuid())) return;
         var db = plugin.getDatabaseManager();
         if (db == null) return;
         db.executeAsync(() -> savePlayerSync(data));

@@ -530,8 +530,7 @@ public class ProfileStatBreakdownGUI implements DceGui, Listener {
         } else {
             lore.add("&7┃ &8Unavailable");
         }
-        return GemShopGuiFrame.createHead(
-                GuiHeadCatalog.PROFILE_CLEARANCE,
+        return GuiHeadCatalog.createClearanceEmblem(
                 "&#0CBF93&lClearance Passives & Luck",
                 lore,
                 lvl > 1 || (luck != null && luck.totalPct() > 0.0)
@@ -574,7 +573,7 @@ public class ProfileStatBreakdownGUI implements DceGui, Listener {
             return HeadUtil.getCustomHead(GuiHeadCatalog.PROFILE_COMPANION);
         }
         if (label.startsWith("Clearance Level")) {
-            return HeadUtil.getCustomHead(GuiHeadCatalog.PROFILE_CLEARANCE);
+            return GuiHeadCatalog.getClearanceEmblemRaw();
         }
         if (label.startsWith("Set Bonus")) {
             return HeadUtil.getCustomHead(GuiHeadCatalog.SYNERGY_SET_BONUS);
@@ -594,6 +593,11 @@ public class ProfileStatBreakdownGUI implements DceGui, Listener {
         if (rawSlot == GemShopGuiFrame.BACK_SLOT) {
             clicker.playSound(clicker.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
             GemShopGuiFrame.goBack(clicker);
+            return;
+        }
+        if (rawSlot == GemShopGuiFrame.HUB_SLOT) {
+            clicker.playSound(clicker.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
+            GemShopGuiFrame.transition(clicker, new ProfileGUI(clicker, gui.target).getInventory());
             return;
         }
 

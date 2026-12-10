@@ -7,6 +7,8 @@ import dc.dcessentials.modules.items.model.ItemStat;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 
+import java.lang.reflect.Method;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -142,8 +144,7 @@ public final class GuiHeadCatalog {
     // Profile & Synergy Card Heads
     public static final String PROFILE_COMPANION =
             "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvMmRmZTU4ZGNhNDQ2ODg4MDlhNDRjMjczNjdmY2MyODgwODk3NzkyYWY4ODM4ZjkzZjJiNTg1YWZjYmU4ZjEzNyJ9fX0=";
-    public static final String PROFILE_CLEARANCE =
-            "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvMWNkNDFkOGM1NGVkN2QzNDQ1ZDJhOGQxNzYwZmE3NzczNzRlOTdiNDFiNWI0MjUzMmRjY2FhMjIzMjkzN2ZkNyJ9fX0=";
+    public static final String PROFILE_CLEARANCE = CAT_GLOBAL;
     public static final String PROFILE_VAULTS =
             "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvZGRjYzE4OTYzM2M3ODljYjZkNWU3OGQxM2E1MDQzYjI2ZTdiNDBjZGI3Y2ZjNGUyM2FhMjI3OTU3NDk2N2I0In19fQ==";
     public static final String SYNERGY_SET_BONUS =
@@ -344,5 +345,16 @@ public final class GuiHeadCatalog {
         if (key.contains("alloy")) return CAT_END;
         if (key.contains("catalyst")) return STAT_CATALYST;
         return HUB_CUBE;
+    }
+
+    /**
+     * Builds the Clearance custom cube head slot icon (dragon logo renders inline via {@link dc.dcessentials.modules.items.util.FontImageUtil#dcLogoTag()}).
+     */
+    public static ItemStack createClearanceEmblem(String displayName, List<String> lore, boolean glint) {
+        return GemShopGuiFrame.createHead(PROFILE_CLEARANCE, displayName, lore, glint);
+    }
+
+    public static ItemStack getClearanceEmblemRaw() {
+        return HeadUtil.getCustomHead(PROFILE_CLEARANCE);
     }
 }

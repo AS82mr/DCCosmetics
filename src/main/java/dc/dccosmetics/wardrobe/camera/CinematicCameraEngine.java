@@ -248,7 +248,7 @@ public final class CinematicCameraEngine {
         }
     }
 
-    private static boolean sendFullPrecisionDisplaySync(Player viewer, int entityId, Location loc, float yaw, float pitch) {
+    public static boolean sendFullPrecisionDisplaySync(Player viewer, int entityId, Location loc, float yaw, float pitch) {
         ensurePositionSyncHandles();
         if (posSyncPacketCtor == null || posMoveRotCtor == null || vec3Ctor == null || vec3Zero == null) {
             return false;

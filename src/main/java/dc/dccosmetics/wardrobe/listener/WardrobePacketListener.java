@@ -15,10 +15,19 @@ import org.bukkit.entity.Player;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class WardrobePacketListener {
 
     private final WardrobeManager manager;
+    private final Map<UUID, Long> lastPitchSyncMs = new ConcurrentHashMap<>();
+    private static final Map<Integer, double[]> cachedDisplaySpawnPos = new ConcurrentHashMap<>();
+
+    public static double[] getCachedDisplayPos(int entityId) {
+        return cachedDisplaySpawnPos.get(entityId);
+    }
 
     public WardrobePacketListener(WardrobeManager manager) {
         this.manager = manager;
@@ -45,7 +54,9 @@ public class WardrobePacketListener {
                         }
                     } catch (Throwable ignored) {}
 
-                    if (!isAttack) {
+                    if (isAttack) {
+                        Bukkit.getScheduler().runTask(DCCosmetics.getInstance(), () -> manager.handleConfirmNavigation(player));
+                    } else {
                         Bukkit.getScheduler().runTask(DCCosmetics.getInstance(), () -> {
                             WardrobeSession session = manager.getSession(player);
                             if (session != null && !session.isInCinematic() && (session.getHud() != null || manager.getWardrobeVersion() == 2)) {
@@ -108,8 +119,28 @@ public class WardrobePacketListener {
 
                     DCCosmetics.getInstance().getServer().getScheduler().runTask(
                         DCCosmetics.getInstance(),
-                        () -> handleConfirm(player, session)
+                        () -> manager.handleConfirmNavigation(player)
                     );
+                }
+            }
+        );
+
+        ProtocolLibrary.getProtocolManager().addPacketListener(
+            new PacketAdapter(DCCosmetics.getInstance(), PacketType.Play.Client.BLOCK_DIG) {
+                @Override
+                public void onPacketReceiving(PacketEvent event) {
+                    Player player = event.getPlayer();
+                    if (!manager.isInWardrobe(player)) return;
+                    try {
+                        var digType = event.getPacket().getPlayerDigTypes().readSafely(0);
+                        if (digType != com.comphenix.protocol.wrappers.EnumWrappers.PlayerDigType.START_DESTROY_BLOCK) {
+                            return;
+                        }
+                    } catch (Throwable ignored) {
+                        return;
+                    }
+                    event.setCancelled(true);
+                    Bukkit.getScheduler().runTask(DCCosmetics.getInstance(), () -> manager.handleConfirmNavigation(player));
                 }
             }
         );
@@ -136,10 +167,51 @@ public class WardrobePacketListener {
                     int entityId = event.getPacket().getIntegers().readSafely(0);
                     if (manager.isPrivateEntityHiddenFrom(entityId, viewer.getUniqueId())) {
                         event.setCancelled(true);
+                        return;
+                    }
+                    if (event.getPacketType() == PacketType.Play.Server.SPAWN_ENTITY) {
+                        try {
+                            var entityType = event.getPacket().getEntityTypeModifier().readSafely(0);
+                            if (entityType == org.bukkit.entity.EntityType.TEXT_DISPLAY) {
+                                String angle = manager.getStudioWorldUiPreview(viewer);
+                                if (angle == null && manager.isInWardrobe(viewer)) {
+                                    WardrobeSession s = manager.getSession(viewer);
+                                    if (s != null) {
+                                        angle = s.getCurrentLevel() == WardrobeSession.MenuLevel.CATEGORIES
+                                                ? "overview" : s.getSelectedCategory();
+                                    }
+                                }
+                                if (angle != null) {
+                                    Double sx = event.getPacket().getDoubles().readSafely(0);
+                                    Double sy = event.getPacket().getDoubles().readSafely(1);
+                                    Double sz = event.getPacket().getDoubles().readSafely(2);
+                                    if (sx != null && sy != null && sz != null) {
+                                        if (cachedDisplaySpawnPos.size() > 4096) {
+                                            cachedDisplaySpawnPos.clear();
+                                        }
+                                        cachedDisplaySpawnPos.put(entityId, new double[]{sx, sy, sz});
+                                    }
+                                    long now = System.currentTimeMillis();
+                                    Long prev = lastPitchSyncMs.get(viewer.getUniqueId());
+                                    if (prev == null || (now - prev) >= 120L) {
+                                        lastPitchSyncMs.put(viewer.getUniqueId(), now);
+                                        final String targetAngle = angle;
+                                        Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(),
+                                                () -> manager.getRoom().applyWorldUiPitchToViewer(viewer, targetAngle), 1L);
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
                     }
                 }
             }
         );
+    }
+
+    public static void processConfirm(Player player, WardrobeSession session) {
+        if (session == null || session.getManager() == null) return;
+        WardrobePacketListener instance = new WardrobePacketListener(session.getManager());
+        instance.handleConfirm(player, session);
     }
 
     private void handleConfirm(Player player, WardrobeSession session) {
@@ -245,7 +317,7 @@ public class WardrobePacketListener {
             int sel = session.getSelectedIndex();
             if (sel >= session.getCategoriesList().size()) sel = 0;
             String selectedCategory = session.getCategoriesList().get(sel);
-            String cat = selectedCategory.toLowerCase();
+            String cat = dc.dccosmetics.wardrobe.WardrobeRoom.normalizeAngleKey(selectedCategory);
 
             session.setSelectedCategory(cat);
             zoomCamera(player, session, cat);
@@ -261,7 +333,7 @@ public class WardrobePacketListener {
 
             session.setSelectedRarity(selectedRarity);
 
-            String activeCat = session.getSelectedCategory().toLowerCase();
+            String activeCat = dc.dccosmetics.wardrobe.WardrobeRoom.normalizeAngleKey(session.getSelectedCategory());
             zoomCamera(player, session, activeCat);
 
             manager.getUltimateUIManager().openCosmetics(player, session);
@@ -269,33 +341,86 @@ public class WardrobePacketListener {
             if ("teleport".equalsIgnoreCase(activeCat)) {
                 // Only highlight first card cleanly; do not auto-play until the player left-clicks
                 session.setPreviewingTeleportId(null);
+                session.setPreviewingCosmeticId(null);
             } else {
                 if (session.getMannequin() != null && session.getCurrentCosmeticsList() != null && !session.getCurrentCosmeticsList().isEmpty()) {
-                    session.getMannequin().previewCosmetic(session.getCurrentCosmeticsList().get(0));
+                    CosmeticTemplate first = session.getCurrentCosmeticsList().get(0);
+                    session.setPreviewingCosmeticId(first.getId());
+                    session.getMannequin().previewCosmetic(first);
+                } else {
+                    session.setPreviewingCosmeticId(null);
                 }
             }
 
             player.playSound(player, Sound.BLOCK_BEACON_ACTIVATE, 0.5f, 1.8f);
 
         } else if (session.getCurrentLevel() == WardrobeSession.MenuLevel.COSMETICS) {
-            String activeCat = session.getSelectedCategory().toLowerCase();
+            String activeCat = dc.dccosmetics.wardrobe.WardrobeRoom.normalizeAngleKey(session.getSelectedCategory());
 
             if ("teleport".equalsIgnoreCase(activeCat)) {
                 handleTeleportClickV2(player, session);
             } else {
-                int sel = session.getSelectedIndex();
-                if (session.getCurrentCosmeticsList() == null || sel >= session.getCurrentCosmeticsList().size()) return;
-                CosmeticTemplate t = session.getCurrentCosmeticsList().get(sel);
-
-                if (session.getMannequin() != null) {
-                    session.getMannequin().previewCosmetic(t);
-                }
-                player.playSound(player, Sound.ENTITY_ITEM_PICKUP, 0.8f, 1.8f);
+                handleCosmeticClickV2(player, session, activeCat);
             }
 
             if (!session.isInCinematic() && !session.isInTpPreview()) {
                 manager.getUltimateUIManager().renderCosmetics(player, session);
             }
+        }
+    }
+
+    private void handleCosmeticClickV2(Player player, WardrobeSession session, String activeCat) {
+        int sel = session.getSelectedIndex();
+        if (session.getCurrentCosmeticsList() == null || sel >= session.getCurrentCosmeticsList().size()) return;
+        CosmeticTemplate t = session.getCurrentCosmeticsList().get(sel);
+        if (t == null) return;
+
+        boolean alreadyPreviewing = t.getId().equalsIgnoreCase(session.getPreviewingCosmeticId());
+        if (!alreadyPreviewing) {
+            session.setPreviewingCosmeticId(t.getId());
+            if (session.getMannequin() != null) {
+                session.getMannequin().previewCosmetic(t);
+            }
+            player.playSound(player, Sound.ENTITY_ITEM_PICKUP, 0.8f, 1.8f);
+            return;
+        }
+
+        boolean owned = player.hasPermission(t.getPermission()) || player.hasPermission("dccosmetics.all");
+        if (!owned) {
+            player.playSound(player, Sound.ENTITY_VILLAGER_NO, 0.8f, 1.1f);
+            dc.dcessentials.core.util.DCMessage.sendError(player,
+                    "You do not own " + t.getItemName() + " &c(unlock required to equip).");
+            return;
+        }
+
+        String slotKey = dc.dccosmetics.wardrobe.WardrobeRoom.normalizeSlotKey(activeCat);
+        var profileMgr = DCCosmetics.getInstance().getProfileManager();
+        var profile = profileMgr.getProfile(player);
+        if (profile == null) return;
+
+        String currentEquipped = profile.getEquippedCosmetic(slotKey);
+        if (t.getId().equalsIgnoreCase(currentEquipped)) {
+            profileMgr.unequipCosmetic(player, slotKey);
+            profileMgr.saveProfile(player);
+            player.playSound(player, Sound.BLOCK_AMETHYST_BLOCK_RESONATE, 0.8f, 0.75f);
+            dc.dcessentials.core.util.DCMessage.sendWardrobe(player,
+                    "Unequipped cosmetic: " + t.getItemName());
+            session.setPreviewingCosmeticId(null);
+        } else {
+            var existing = profile.getActiveCosmetic(slotKey);
+            if (existing != null) {
+                existing.despawn();
+                profile.removeActiveCosmetic(slotKey);
+            }
+            String hex = DCCosmetics.getInstance().getSafeColor(t, null);
+            profile.setEquipped(slotKey, t.getId(), hex);
+            profileMgr.saveProfile(player);
+            if (session.getMannequin() != null) {
+                session.getMannequin().previewCosmetic(t);
+            }
+            player.playSound(player, Sound.ENTITY_PLAYER_LEVELUP, 0.7f, 1.8f);
+            dc.dcessentials.core.util.DCMessage.sendWardrobe(player,
+                    "Equipped cosmetic: " + t.getItemName());
         }
     }
 

@@ -130,12 +130,19 @@ public final class DCCosmetics extends JavaPlugin {
     private dc.dcessentials.modules.npc.gui.SkinBakeGUI skinBakeGUI;
     private dc.dcessentials.modules.npc.gui.DecorationListGUI decorationListGUI;
     private dc.dcessentials.modules.npc.gui.DecorationEditorGUI decorationEditorGUI;
+    private dc.dcessentials.modules.npc.backend.PhoenixNpcBackend phoenixNpcBackend;
+    private dc.dcessentials.modules.npc.state.StoryProgressStore storyProgressStore;
+    private dc.dcessentials.modules.npc.StoryArcRegistry storyArcRegistry;
+    private dc.dcessentials.modules.npc.migration.CitizensMigrationService citizensMigrationService;
+    private dc.dcessentials.modules.npc.StoryDialogueRouter storyDialogueRouter;
+    private dc.dcessentials.modules.npc.gui.NpcPlacementStudioGUI npcPlacementStudioGUI;
 
     // Dragoncote Server Events & World Cycle System
     private dc.dcessentials.modules.event.EventManager eventManager;
 
     // Dragoncote Modular RandomScripts (Casino, Club, Catwalk & Security Lasers)
     private dc.dcessentials.modules.randomscripts.RandomScriptsManager randomScriptsManager;
+    private dc.dcessentials.modules.hud.EclipseHudService eclipseHudService;
 
     // Dragoncote Unified Item, Stat & Scroll System
     private dc.dcessentials.modules.items.ItemModule itemModule;
@@ -164,6 +171,10 @@ public final class DCCosmetics extends JavaPlugin {
 
     // Phase 6: Centralized Weighted Loot Pools & Anti-Duplication Dispatcher
     private dc.dcessentials.modules.loot.UnifiedLootService unifiedLootService;
+    // Phase 7: The Abyssal Dimension (Corvus's Sunken Town)
+    private dc.dcessentials.modules.abyssal.AbyssalManager abyssalManager;
+    // Live Sandboxed GUI Crawler, DB Stress Harness & 4-Day Soak Bug Radar
+    private dc.dcessentials.modules.diagnostics.DiagnosticsManager diagnosticsManager;
 
     @Override
     public void onEnable() {
@@ -284,6 +295,7 @@ public final class DCCosmetics extends JavaPlugin {
         if (Bukkit.getPluginManager().isPluginEnabled("UltimateUI") && this.wardrobeManager.getUltimateUIManager() != null) {
             getServer().getPluginManager().registerEvents(
                 new dc.dccosmetics.wardrobe.ui.WardrobeUltimateUIListener(this.wardrobeManager, this.wardrobeManager.getUltimateUIManager()), this);
+            this.wardrobeManager.scheduleStartupWorldUiSync();
             getLogger().info("[Wardrobe] Hooked into UltimateUI for Modern Wardrobe UI (v2).");
         }
 
@@ -512,7 +524,7 @@ public final class DCCosmetics extends JavaPlugin {
             getLogger().info("[DCEssentials] Registered ModelEngine 3D Rig interaction listener.");
         }
 
-        DCNpcCommand dcnpcCmd = new DCNpcCommand(this.npcRegistry, this.npcZoneManager, this.npcCanonManager, this.npcDialogueEngine, this.npcSetupWand, this.npcTrackerGUI, this.sceneManager, this.npcEditorGUI);
+        DCNpcCommand dcnpcCmd = new DCNpcCommand(this.npcRegistry, this.npcZoneManager, this.npcCanonManager, this.npcDialogueEngine, this.npcTrackerGUI, this.sceneManager, this.npcEditorGUI);
         dcnpcCmd.setGuis(this.npcStageEditorGUI, this.warpMenuGUI);
         if (getCommand("dcnpc") != null) {
             getCommand("dcnpc").setExecutor(dcnpcCmd);
@@ -555,6 +567,7 @@ public final class DCCosmetics extends JavaPlugin {
             registerDynamicCommand("timeline", dossierGUI, dossierGUI, java.util.Arrays.asList("storyline", "questline"));
         }
         getServer().getPluginManager().registerEvents(dossierGUI, this);
+        initializePhoenixStorylineEngine();
 
         // Initialize Dragoncote Server Events Engine
         this.eventManager = new dc.dcessentials.modules.event.EventManager(this);
@@ -581,54 +594,13 @@ public final class DCCosmetics extends JavaPlugin {
         this.randomScriptsManager = new dc.dcessentials.modules.randomscripts.RandomScriptsManager(this);
         this.randomScriptsManager.init();
 
-        dc.dcessentials.modules.randomscripts.CasinoVipService casinoVip = this.randomScriptsManager.getCasinoVipService();
-        if (casinoVip != null) {
-            if (getCommand("casinovip") != null) {
-                getCommand("casinovip").setExecutor(casinoVip);
-                getCommand("casinovip").setTabCompleter(casinoVip);
-            } else {
-                registerDynamicCommand("casinovip", casinoVip, casinoVip, java.util.Arrays.asList("vipcasino", "cvip"));
-            }
-        }
-
-        dc.dcessentials.modules.randomscripts.CasinoButlerService casinoButler = this.randomScriptsManager.getCasinoButlerService();
-        if (casinoButler != null) {
-            if (getCommand("casinobutler") != null) {
-                getCommand("casinobutler").setExecutor(casinoButler);
-                getCommand("casinobutler").setTabCompleter(casinoButler);
-            } else {
-                registerDynamicCommand("casinobutler", casinoButler, casinoButler, java.util.Arrays.asList("butler", "vipbutler", "cbutler"));
-            }
-        }
-
-        dc.dcessentials.modules.randomscripts.CasinoDanceFloorService danceFloor = this.randomScriptsManager.getCasinoDanceFloorService();
-        if (danceFloor != null) {
-            if (getCommand("dancefloor") != null) {
-                getCommand("dancefloor").setExecutor(danceFloor);
-                getCommand("dancefloor").setTabCompleter(danceFloor);
-            } else {
-                registerDynamicCommand("dancefloor", danceFloor, danceFloor, java.util.Arrays.asList("disco", "clubfloor"));
-            }
-        }
-
-        dc.dcessentials.modules.randomscripts.CasinoClubAiService clubAi = this.randomScriptsManager.getCasinoClubAiService();
-        if (clubAi != null) {
-            if (getCommand("clubai") != null) {
-                getCommand("clubai").setExecutor(clubAi);
-                getCommand("clubai").setTabCompleter(clubAi);
-            } else {
-                registerDynamicCommand("clubai", clubAi, clubAi, java.util.Arrays.asList("nightclubai", "cclubai"));
-            }
-        }
-
-        dc.dcessentials.modules.randomscripts.CasinoCatwalkService catwalk = this.randomScriptsManager.getCasinoCatwalkService();
-        if (catwalk != null) {
-            if (getCommand("catwalk") != null) {
-                getCommand("catwalk").setExecutor(catwalk);
-                getCommand("catwalk").setTabCompleter(catwalk);
-            } else {
-                registerDynamicCommand("catwalk", catwalk, catwalk, java.util.Arrays.asList("supperclub", "clubcatwalk"));
-            }
+        dc.dcessentials.modules.randomscripts.LowerCityCommand lowerCityCmd =
+                new dc.dcessentials.modules.randomscripts.LowerCityCommand(this.randomScriptsManager);
+        if (getCommand("lowercity") != null) {
+            getCommand("lowercity").setExecutor(lowerCityCmd);
+            getCommand("lowercity").setTabCompleter(lowerCityCmd);
+        } else {
+            registerDynamicCommand("lowercity", lowerCityCmd, lowerCityCmd, java.util.Collections.singletonList("lc"));
         }
 
         dc.dcessentials.modules.randomscripts.LaserGateService laserGate = this.randomScriptsManager.getLaserGateService();
@@ -639,6 +611,31 @@ public final class DCCosmetics extends JavaPlugin {
             } else {
                 registerDynamicCommand("laser", laserGate, laserGate, java.util.Arrays.asList("lasers", "lgate"));
             }
+        }
+
+        dc.dcessentials.modules.randomscripts.RandomAdminToolsService adminTools = this.randomScriptsManager.getAdminToolsService();
+        if (adminTools != null) {
+            if (getCommand("coordwand") != null) {
+                getCommand("coordwand").setExecutor(adminTools);
+                getCommand("coordwand").setTabCompleter(adminTools);
+            } else {
+                registerDynamicCommand("coordwand", adminTools, adminTools, java.util.Arrays.asList("coords", "poswand"));
+            }
+            if (getCommand("shulkerwand") != null) {
+                getCommand("shulkerwand").setExecutor(adminTools);
+                getCommand("shulkerwand").setTabCompleter(adminTools);
+            } else {
+                registerDynamicCommand("shulkerwand", adminTools, adminTools, java.util.Arrays.asList("shulkerclean", "removeshulkers"));
+            }
+        }
+
+        this.eclipseHudService = new dc.dcessentials.modules.hud.EclipseHudService(this);
+        this.eclipseHudService.init();
+        if (getCommand("hud") != null) {
+            getCommand("hud").setExecutor(this.eclipseHudService);
+            getCommand("hud").setTabCompleter(this.eclipseHudService);
+        } else {
+            registerDynamicCommand("hud", this.eclipseHudService, this.eclipseHudService, java.util.Arrays.asList("eclipsehud", "hotbar"));
         }
 
         for (Player player : Bukkit.getOnlinePlayers()) {
@@ -743,6 +740,19 @@ public final class DCCosmetics extends JavaPlugin {
         this.curatorManager = new dc.dcessentials.modules.curator.CuratorManager(this);
         this.curatorManager.start();
 
+        // The Abyssal Dimension (Corvus's Sunken Town: Suit Gate, Isolated Inv, Fever-Dream FX, Mirrors & Crystals)
+        dc.dcessentials.modules.items.DropOwnershipService.register(this);
+        this.abyssalManager = new dc.dcessentials.modules.abyssal.AbyssalManager(this);
+        this.abyssalManager.init();
+        dc.dcessentials.modules.abyssal.AbyssalCommand abyssalCmd =
+                new dc.dcessentials.modules.abyssal.AbyssalCommand(this.abyssalManager);
+        if (getCommand("abyssal") != null) {
+            getCommand("abyssal").setExecutor(abyssalCmd);
+            getCommand("abyssal").setTabCompleter(abyssalCmd);
+        } else {
+            registerDynamicCommand("abyssal", abyssalCmd, abyssalCmd, java.util.Arrays.asList("abyssalworld", "corvus"));
+        }
+
         // Post-enable sync: ItemModule is now loaded, so refresh all Casino placed props & loaded laser gates
         if (this.randomScriptsManager != null) {
             if (this.randomScriptsManager.getCasinoDanceFloorService() != null) {
@@ -767,6 +777,10 @@ public final class DCCosmetics extends JavaPlugin {
                 }
             }, 30L);
         }
+
+        // Sandboxed Live GUI Crawler, Cloned-DB Race Harness & 4-Day Soak Bug Radar
+        this.diagnosticsManager = new dc.dcessentials.modules.diagnostics.DiagnosticsManager(this);
+        this.diagnosticsManager.init();
 
         getLogger().info("DCEssentials (v2.0) successfully enabled!");
         getLogger().info("----------------------------------------");
@@ -823,6 +837,14 @@ public final class DCCosmetics extends JavaPlugin {
             this.decorationManager.load();
             this.decorationManager.syncAllDecorations();
         }
+        if (this.storyArcRegistry != null) {
+            this.storyArcRegistry.reload();
+            if (this.citizensMigrationService != null && this.phoenixNpcBackend != null && this.phoenixNpcBackend.isAvailable()) {
+                for (var anchor : this.storyArcRegistry.getAllAnchors()) {
+                    this.citizensMigrationService.spawnAnchorAllDimensions(anchor);
+                }
+            }
+        }
         if (this.wardrobeManager != null) {
             this.wardrobeManager.loadConfig();
             if (this.wardrobeManager.getRoom() != null) this.wardrobeManager.getRoom().load();
@@ -844,11 +866,17 @@ public final class DCCosmetics extends JavaPlugin {
     public void onDisable() {
         getLogger().info("DCEssentials (v2.0) is disabling...");
 
+        if (this.diagnosticsManager != null) {
+            this.diagnosticsManager.shutdown();
+        }
         if (this.tpEffectManager != null) {
             this.tpEffectManager.shutdown();
         }
         if (this.npcBehaviorController != null) {
             this.npcBehaviorController.stop();
+        }
+        if (this.phoenixNpcBackend != null) {
+            this.phoenixNpcBackend.unregisterHooks();
         }
         CinematicTeleportController.getInstance().cleanupAll();
         if (this.wardrobeManager != null) {
@@ -885,14 +913,17 @@ public final class DCCosmetics extends JavaPlugin {
         if (bastionManager != null) {
             bastionManager.shutdown();
         }
-        if (databaseManager != null) {
-            databaseManager.close();
-        }
         if (eventManager != null) {
             eventManager.shutdown();
         }
+        if (abyssalManager != null) {
+            abyssalManager.shutdown();
+        }
         if (randomScriptsManager != null) {
             randomScriptsManager.shutdown();
+        }
+        if (eclipseHudService != null) {
+            eclipseHudService.shutdown();
         }
         if (emperorBossManager != null) {
             emperorBossManager.shutdown();
@@ -900,6 +931,7 @@ public final class DCCosmetics extends JavaPlugin {
         if (emperorTabHook != null) {
             emperorTabHook.shutdown();
         }
+        dc.dcessentials.core.placeholders.MetricDeltaTracker.clearAll();
         if (curatorManager != null) {
             curatorManager.shutdown();
         }
@@ -908,6 +940,9 @@ public final class DCCosmetics extends JavaPlugin {
         }
         if (this.memoryPuzzleDirector != null) {
             this.memoryPuzzleDirector.shutdown();
+        }
+        if (databaseManager != null) {
+            databaseManager.close();
         }
 
         Bukkit.getScheduler().cancelTasks(this);
@@ -1073,6 +1108,7 @@ public final class DCCosmetics extends JavaPlugin {
     public YamlConfiguration getCustomiseConfig() { return customiseConfig; }
     public LanguageManager getLanguageManager() { return languageManager; }
     public WardrobeManager getWardrobeManager() { return wardrobeManager; }
+    public dc.dcessentials.modules.hud.EclipseHudService getEclipseHudService() { return eclipseHudService; }
     public WaypointManager getWaypointManager() { return waypointManager; }
     public DatabaseManager getDatabaseManager() { return databaseManager; }
     public TeleportationManager getTeleportationManager() { return teleportationManager; }
@@ -1099,6 +1135,55 @@ public final class DCCosmetics extends JavaPlugin {
     public dc.dcessentials.modules.npc.gui.SkinBakeGUI getSkinBakeGUI() { return skinBakeGUI; }
     public dc.dcessentials.modules.npc.gui.DecorationListGUI getDecorationListGUI() { return decorationListGUI; }
     public dc.dcessentials.modules.npc.gui.DecorationEditorGUI getDecorationEditorGUI() { return decorationEditorGUI; }
+    public dc.dcessentials.modules.npc.backend.PhoenixNpcBackend getPhoenixNpcBackend() { return phoenixNpcBackend; }
+    public dc.dcessentials.modules.npc.state.StoryProgressStore getStoryProgressStore() { return storyProgressStore; }
+    public dc.dcessentials.modules.npc.StoryArcRegistry getStoryArcRegistry() { return storyArcRegistry; }
+    public dc.dcessentials.modules.npc.migration.CitizensMigrationService getCitizensMigrationService() { return citizensMigrationService; }
+    public dc.dcessentials.modules.npc.StoryDialogueRouter getStoryDialogueRouter() { return storyDialogueRouter; }
+    public dc.dcessentials.modules.npc.gui.NpcPlacementStudioGUI getNpcPlacementStudioGUI() { return npcPlacementStudioGUI; }
+
+    private void initializePhoenixStorylineEngine() {
+        this.phoenixNpcBackend = new dc.dcessentials.modules.npc.backend.PhoenixNpcBackend(this);
+        this.storyProgressStore = new dc.dcessentials.modules.npc.state.StoryProgressStore();
+        this.storyArcRegistry = new dc.dcessentials.modules.npc.StoryArcRegistry(this);
+        this.storyArcRegistry.reload();
+        if (this.skinProcessor != null) {
+            this.skinProcessor.ensureAllNpcDirectories(this.storyArcRegistry.getAllCharacters());
+        }
+        this.citizensMigrationService = new dc.dcessentials.modules.npc.migration.CitizensMigrationService(
+                this, this.storyArcRegistry, this.phoenixNpcBackend, this.skinProcessor,
+                this.decorationManager, this.npcCanonManager
+        );
+        this.storyDialogueRouter = new dc.dcessentials.modules.npc.StoryDialogueRouter(
+                this, this.storyArcRegistry, this.storyProgressStore, this.phoenixNpcBackend, this.decorationManager
+        );
+        this.npcPlacementStudioGUI = new dc.dcessentials.modules.npc.gui.NpcPlacementStudioGUI(
+                this, this.storyArcRegistry, this.phoenixNpcBackend, this.npcZoneManager,
+                this.citizensMigrationService, this.skinBakeGUI
+        );
+
+        getServer().getPluginManager().registerEvents(this.storyDialogueRouter, this);
+        getServer().getPluginManager().registerEvents(this.npcPlacementStudioGUI, this);
+        this.storyDialogueRouter.wireBackendHooks();
+
+        // Spawn all calibrated anchors & decorations on PhoenixNPCs next tick once worlds finish loading
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (this.phoenixNpcBackend != null && this.phoenixNpcBackend.isAvailable()) {
+                this.storyDialogueRouter.wireBackendHooks();
+                for (var anchor : this.storyArcRegistry.getAllAnchors()) {
+                    this.citizensMigrationService.spawnAnchorAllDimensions(anchor);
+                }
+                if (this.decorationManager != null) {
+                    this.decorationManager.syncAllDecorations();
+                }
+                for (Player online : Bukkit.getOnlinePlayers()) {
+                    this.storyProgressStore.preloadAsync(online.getUniqueId(), () -> {
+                        if (online.isOnline()) this.phoenixNpcBackend.syncPlayerView(online);
+                    });
+                }
+            }
+        }, 40L);
+    }
 
     public void registerDynamicCommand(String name, org.bukkit.command.CommandExecutor executor, org.bukkit.command.TabCompleter completer, java.util.List<String> aliases) {
         try {
@@ -1136,6 +1221,8 @@ public final class DCCosmetics extends JavaPlugin {
     public dc.dcessentials.modules.forge.ForgeManager getForgeManager() { return forgeManager; }
     public dc.dcessentials.modules.guilds.service.BastionManager getBastionManager() { return bastionManager; }
     public dc.dcessentials.modules.loot.UnifiedLootService getUnifiedLootService() { return unifiedLootService; }
+    public dc.dcessentials.modules.abyssal.AbyssalManager getAbyssalManager() { return abyssalManager; }
+    public dc.dcessentials.modules.diagnostics.DiagnosticsManager getDiagnosticsManager() { return diagnosticsManager; }
 
     public void registerPlaceholderExpansions() {
         var papi = Bukkit.getPluginManager().getPlugin("PlaceholderAPI");

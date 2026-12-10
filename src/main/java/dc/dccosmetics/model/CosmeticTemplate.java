@@ -92,6 +92,24 @@ public class CosmeticTemplate {
     public boolean isEnabled() { return enabled; }
     public boolean isHidden() { return hidden; }
 
+    // Render engine: "dccosmetics" (packet holographic engine) or "modelengine" (real ModelEngine blueprint)
+    private String engine = "dccosmetics";
+    private String modelId = null;
+    private double modelScale = 1.0;
+    private String modelAnimation = "idle";
+
+    public String getEngine() { return engine; }
+    public void setEngine(String engine) {
+        this.engine = (engine != null && engine.trim().equalsIgnoreCase("modelengine")) ? "modelengine" : "dccosmetics";
+    }
+    public boolean isModelEngine() { return "modelengine".equals(engine); }
+    public String getModelId() { return (modelId == null || modelId.isBlank()) ? id : modelId; }
+    public void setModelId(String modelId) { this.modelId = modelId; }
+    public double getModelScale() { return modelScale > 0 ? modelScale : 1.0; }
+    public void setModelScale(double modelScale) { this.modelScale = modelScale; }
+    public String getModelAnimation() { return (modelAnimation == null || modelAnimation.isBlank()) ? "idle" : modelAnimation; }
+    public void setModelAnimation(String modelAnimation) { this.modelAnimation = modelAnimation; }
+
     public String getFootstepParticle() { return footstepParticle; }
     public String getFootstepColor() { return footstepColor; }
     public String getFootstepSound() { return footstepSound; }

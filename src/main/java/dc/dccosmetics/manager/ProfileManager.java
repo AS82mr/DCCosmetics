@@ -148,6 +148,7 @@ public class ProfileManager {
     }
 
     public void saveProfile(Player player) {
+        if (player == null || dc.dcessentials.modules.diagnostics.SandboxContext.isSandboxUuid(player.getUniqueId())) return;
         PlayerProfile profile = profiles.get(player.getUniqueId());
         if (profile == null) return;
         File file = new File(playersFolder, player.getUniqueId() + ".yml");
@@ -234,7 +235,9 @@ public class ProfileManager {
 
     public void startEquipmentScanner() {
         Bukkit.getScheduler().runTaskTimer(DCCosmetics.getInstance(), () -> {
+            var wardrobeMgr = DCCosmetics.getInstance().getWardrobeManager();
             for (Player p : Bukkit.getOnlinePlayers()) {
+                if (wardrobeMgr != null && wardrobeMgr.isInWardrobe(p)) continue;
                 PlayerProfile profile = getProfile(p);
                 if (profile != null) {
                     checkSlot(p, profile, "sword", p.getInventory().getItemInMainHand());

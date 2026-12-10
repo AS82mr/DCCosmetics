@@ -10,7 +10,9 @@ import dc.dcessentials.modules.items.gui.ItemEditorGUI;
 import dc.dcessentials.modules.items.gui.MassImportGUI;
 import dc.dcessentials.modules.items.listener.EmperorCombatListener;
 import dc.dcessentials.modules.items.listener.CasinoDiscoItemListener;
+import dc.dcessentials.modules.items.listener.GravityGunListener;
 import dc.dcessentials.modules.items.listener.MasteryBoosterListener;
+import dc.dcessentials.modules.items.listener.RarityDropVfxListener;
 import dc.dcessentials.modules.items.listener.ScrollDragListener;
 import dc.dcessentials.modules.items.listener.StatCombatListener;
 import dc.dcessentials.modules.items.listener.VoidWarperListener;
@@ -51,8 +53,10 @@ public class ItemModule {
     private final StatTesterManager statTesterManager;
     private final VoidWarperListener voidWarperListener;
     private final CasinoDiscoItemListener casinoDiscoItemListener;
+    private final GravityGunListener gravityGunListener;
     private final PlacedBlockTracker placedBlockTracker;
     private final GatheringBonusService gatheringBonusService;
+    private final RarityDropVfxListener rarityDropVfxListener;
     private final TooltipModeService tooltipModeService;
     private final TooltipPacketListener tooltipPacketListener;
 
@@ -78,8 +82,10 @@ public class ItemModule {
         this.statTesterManager = new StatTesterManager(itemRegistry, statAggregator);
         this.voidWarperListener = new VoidWarperListener(itemRegistry);
         this.casinoDiscoItemListener = new CasinoDiscoItemListener(itemRegistry);
+        this.gravityGunListener = new GravityGunListener(itemRegistry);
         this.placedBlockTracker = new PlacedBlockTracker();
         this.gatheringBonusService = new GatheringBonusService(statAggregator, placedBlockTracker);
+        this.rarityDropVfxListener = new RarityDropVfxListener(itemRegistry, scrollRegistry);
         this.tooltipModeService = new TooltipModeService(itemRegistry);
         this.tooltipPacketListener = new TooltipPacketListener(plugin, itemRegistry, scrollRegistry, tooltipModeService);
     }
@@ -128,8 +134,11 @@ public class ItemModule {
         pm.registerEvents(statTesterManager, DCCosmetics.getInstance());
         pm.registerEvents(voidWarperListener, DCCosmetics.getInstance());
         pm.registerEvents(casinoDiscoItemListener, DCCosmetics.getInstance());
+        pm.registerEvents(gravityGunListener, DCCosmetics.getInstance());
+        gravityGunListener.start();
         pm.registerEvents(placedBlockTracker, DCCosmetics.getInstance());
         pm.registerEvents(gatheringBonusService, DCCosmetics.getInstance());
+        pm.registerEvents(rarityDropVfxListener, DCCosmetics.getInstance());
         pm.registerEvents(tooltipModeService, DCCosmetics.getInstance());
 
         tooltipModeService.loadOnlinePlayers();
@@ -141,6 +150,12 @@ public class ItemModule {
     }
 
     public void shutdown() {
+        if (gravityGunListener != null) {
+            gravityGunListener.stop();
+        }
+        if (rarityDropVfxListener != null) {
+            rarityDropVfxListener.shutdown();
+        }
         if (tooltipPacketListener != null) {
             tooltipPacketListener.unregister();
         }

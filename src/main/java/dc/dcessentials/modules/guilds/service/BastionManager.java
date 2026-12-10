@@ -1932,10 +1932,13 @@ public class BastionManager {
         }
 
         if (!GuildsHook.setGuildTier(player, summary.name(), next.getLevel())) {
+            if (bankTake > 0.001) {
+                GuildsHook.depositGuildBank(player, summary.name(), bankTake);
+            }
             if (walletTake > 0.001 && forge != null) {
                 forge.depositCoins(player, walletTake);
             }
-            DCMessage.sendError(player, "Could not advance Guild Tier — check Guilds plugin status.");
+            DCMessage.sendError(player, "Could not advance Guild Tier — check Guilds plugin status (all funds refunded).");
             return false;
         }
 

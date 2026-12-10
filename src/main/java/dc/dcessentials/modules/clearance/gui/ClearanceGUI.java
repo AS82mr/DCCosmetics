@@ -186,8 +186,8 @@ public class ClearanceGUI implements DceGui, Listener {
                 + " &8/ " + DcXpService.MAX_STAT_SCALING_LEVEL
                 + (level > DcXpService.MAX_STAT_SCALING_LEVEL ? " &#34D399(Paradox)" : ""));
         hubLore.add("&f┃ &7Sector: &f" + bracket.getLoreSubtitle());
-        hubLore.add("&f┃ &7Progress: " + bar + " &f" + fmtInt(curXp) + "&7/&f" + fmtInt(reqXp) + " &8(" + pct + "%)");
-        hubLore.add("&f┃ &7Lifetime XP: &#38BDF8" + fmtInt(totalXp) + " XP");
+        hubLore.add("&f┃ &7Progress: " + bar + " &f" + fmtInt(curXp) + "&7/&f" + fmtInt(reqXp) + " " + FontImageUtil.dcLogoTag() + " &7XP &8(" + pct + "%)");
+        hubLore.add("&f┃ &7Lifetime XP: &#38BDF8" + fmtInt(totalXp) + " " + FontImageUtil.dcLogoTag() + " &#38BDF8XP");
         if (level > effLevel) {
             hubLore.add("&f┃ &7Stat Scaling Cap: &#34D399Lv." + effLevel + " Maxed");
         }
@@ -259,7 +259,7 @@ public class ClearanceGUI implements DceGui, Listener {
                 }
                 case PILLARS -> {
                     lore.add("&7┃ Breakdown of all 7 exploit-free");
-                    lore.add("&f┃ &7DC XP Pillars and milestone feats.");
+                    lore.add("&f┃ " + FontImageUtil.dcLogoTag() + " &7XP Pillars and milestone feats.");
                     lore.add(" ");
                     lore.add("&7┃ Selected: " + selectedPillar.getColorHex() + selectedPillar.getDisplayName());
                     lore.add("&f┃ &7Tracked Feats: &#34D399" + recordedFeats);
@@ -276,12 +276,10 @@ public class ClearanceGUI implements DceGui, Listener {
             lore.add(" ");
             lore.add(active ? "&#34D399▶ Currently Selected" : "&#FDE047Click to Open Tab");
 
-            inventory.setItem(slot, GemShopGuiFrame.createHead(
-                    tab.headTexture,
-                    tab.hex + "&l" + tab.title,
-                    lore,
-                    active
-            ));
+            ItemStack tabItem = (tab == ClearanceTab.MAZE)
+                    ? GuiHeadCatalog.createClearanceEmblem(tab.hex + "&l" + tab.title, lore, active)
+                    : GemShopGuiFrame.createHead(tab.headTexture, tab.hex + "&l" + tab.title, lore, active);
+            inventory.setItem(slot, tabItem);
         }
     }
 
@@ -491,7 +489,7 @@ public class ClearanceGUI implements DceGui, Listener {
                 lore.add("&7┃ " + wrapped);
             }
             lore.add(" ");
-            lore.add("&7┃ Total XP Contributed: &#38BDF8" + fmtInt(xp) + " XP &8(" + pct + "%)");
+            lore.add("&7┃ Total XP Contributed: &#38BDF8" + fmtInt(xp) + " " + FontImageUtil.dcLogoTag() + " &#38BDF8XP &8(" + pct + "%)");
             lore.add("&f┃ &7Share: " + FontImageUtil.buildSegmentedBar("prog_bar", share, 8));
             lore.add("&f┃ &7Recorded Feats: &#34D399" + featCount);
             lore.add(" ");
@@ -550,7 +548,7 @@ public class ClearanceGUI implements DceGui, Listener {
                             " ",
                             "&7┃ Status: " + FontImageUtil.tag("state_ready"),
                             "&f┃ &7Best Watermark: &#FFFFFF" + fmtInt(fp.getBestValue()),
-                            "&f┃ &7XP Granted: &#34D399+" + fmtInt(fp.getXpGranted()) + " DC XP"
+                            "&f┃ &7XP Granted: &#34D399+" + fmtInt(fp.getXpGranted()) + " " + FontImageUtil.dcLogoTag() + " &#34D399XP"
                     ),
                     fp.getXpGranted() >= 500
             ));
@@ -714,6 +712,11 @@ public class ClearanceGUI implements DceGui, Listener {
         if (slot == GemShopGuiFrame.BACK_SLOT) {
             clicker.playSound(clicker.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
             GemShopGuiFrame.goBack(clicker);
+            return;
+        }
+        if (slot == GemShopGuiFrame.HUB_SLOT) {
+            clicker.playSound(clicker.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
+            GemShopGuiFrame.transition(clicker, new dc.dccosmetics.gui.ProfileGUI(clicker, gui.target).getInventory());
             return;
         }
 

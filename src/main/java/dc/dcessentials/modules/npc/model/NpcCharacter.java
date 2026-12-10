@@ -22,6 +22,10 @@ public class NpcCharacter {
     private final Material icon;
     private final String deployAdvice;
     private String zoneId;
+    private StoryDistrict district = StoryDistrict.SANCTUARY;
+    private NpcFactionTheme factionTheme = NpcFactionTheme.REBELLION;
+    private String situationNote = "";
+    private final Map<String, NpcAnchorSpec> anchors = new java.util.LinkedHashMap<>();
     private String serviceCommand;
     private String serviceTitle;
     private String completionBehavior = "STAY_IN_WORLD"; // STAY_IN_WORLD, WALK_PATROL_PATH, POOF_DESPAWN
@@ -113,6 +117,43 @@ public class NpcCharacter {
 
     public String getVenueZone() { return venueZone; }
     public void setVenueZone(String venueZone) { this.venueZone = venueZone; }
+
+    public StoryDistrict getDistrict() {
+        return district != null ? district : StoryDistrict.fromZoneOrId(zoneId);
+    }
+    public void setDistrict(StoryDistrict district) {
+        if (district != null) this.district = district;
+    }
+
+    public NpcFactionTheme getFactionTheme() {
+        return factionTheme != null ? factionTheme : NpcFactionTheme.parse(faction);
+    }
+    public void setFactionTheme(NpcFactionTheme factionTheme) {
+        if (factionTheme != null) this.factionTheme = factionTheme;
+    }
+
+    public String getSituationNote() {
+        return (situationNote != null && !situationNote.isBlank()) ? situationNote : deployAdvice;
+    }
+    public void setSituationNote(String situationNote) {
+        this.situationNote = situationNote != null ? situationNote : "";
+    }
+
+    public Map<String, NpcAnchorSpec> getAnchors() { return anchors; }
+    public void putAnchor(NpcAnchorSpec spec) {
+        if (spec != null && spec.getAnchorId() != null) {
+            anchors.put(spec.getAnchorId().toLowerCase(), spec);
+        }
+    }
+    public NpcAnchorSpec getAnchor(String anchorId) {
+        if (anchorId == null || anchors.isEmpty()) return null;
+        return anchors.get(anchorId.toLowerCase());
+    }
+    public NpcAnchorSpec getPrimaryAnchor() {
+        if (anchors.isEmpty()) return null;
+        NpcAnchorSpec def = anchors.get(id + "_default");
+        return def != null ? def : anchors.values().iterator().next();
+    }
 
     public Map<Integer, NpcStage> getStages() { return stages; }
     public void addStage(NpcStage stage) { stages.put(stage.getStageNumber(), stage); }

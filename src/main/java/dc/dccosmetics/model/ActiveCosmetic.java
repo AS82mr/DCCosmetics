@@ -23,6 +23,7 @@ public class ActiveCosmetic {
     private final Map<String, DisplayWrapper> activeNodes = new HashMap<>();
     private final List<Player> viewers = new java.util.concurrent.CopyOnWriteArrayList<>();
     private BukkitTask trackingTask;
+    private ModelEngineCosmeticRig meRig;
 
     private float currentYaw = 0;
     private long tickCounter = 0;
@@ -56,7 +57,13 @@ public class ActiveCosmetic {
             viewers.addAll(owner.getWorld().getPlayers());
         }
 
-        currentBodyYaw = owner.getLocation().getYaw();
+        currentBodyYaw = resolveBodyYaw(owner,
+                "head".equalsIgnoreCase(template.getEquipmentSlot().trim()),
+                false,
+                0f,
+                owner.getLocation().getYaw(),
+                0.0, 0.0, 0.0,
+                "boots".equalsIgnoreCase(template.getEquipmentSlot().trim()));
 
         boolean isBoots = "boots".equalsIgnoreCase(template.getEquipmentSlot().trim());
         boolean isChest = "chest".equalsIgnoreCase(template.getEquipmentSlot().trim());
@@ -69,6 +76,13 @@ public class ActiveCosmetic {
 
 
         boolean isDummy = DCCosmetics.getInstance().getSculptManager().getActiveDummies().containsValue(owner);
+
+        // engine: modelengine -> real model rig (falls back to holograms if ModelEngine / blueprint is missing)
+        if (template.isModelEngine()) {
+            if (isSword && !isDummy) return;
+            meRig = ModelEngineCosmeticRig.tryStart(owner, template, colorHex, viewers);
+            if (meRig != null) return;
+        }
 
         if (isSword && !isDummy) {
             // SWORDS ARE NOW COMBAT RUNE EFFECTS! They do not spawn persistently around the player!
@@ -161,54 +175,34 @@ public class ActiveCosmetic {
             // --- FLIGHT DISABLER ---
             boolean isHidden = (owner instanceof Player p) && (p.isFlying() || p.isGliding() || (!p.isOnGround() && p.getVelocity().lengthSquared() > 0.8));
 
-            // --- 1. PROCEDURAL WALK ENGINE ---
+            // --- 1. PROCEDURAL HORIZONTAL WALK ENGINE (Ignores vertical Y jumps) ---
             float legSwing = 0f;
-            double dist = (lastWalkLoc != null && pLoc.getWorld().equals(lastWalkLoc.getWorld())) ? pLoc.distance(lastWalkLoc) : 0;
+            double dx = (lastWalkLoc != null && pLoc.getWorld().equals(lastWalkLoc.getWorld())) ? (pLoc.getX() - lastWalkLoc.getX()) : 0.0;
+            double dz = (lastWalkLoc != null && pLoc.getWorld().equals(lastWalkLoc.getWorld())) ? (pLoc.getZ() - lastWalkLoc.getZ()) : 0.0;
+            double horizDist = Math.hypot(dx, dz);
 
             if (isBoots) {
-                if (dist > 0.02 && owner.isOnGround()) {
-                    proceduralWalkPhase += (float) (dist * 4.0f);
+                if (horizDist > 0.015 && owner.isOnGround()) {
+                    double pYawRad = Math.toRadians(pYaw);
+                    double dotForward = dx * (-Math.sin(pYawRad)) + dz * Math.cos(pYawRad);
+                    float moveSign = dotForward < -0.01 ? -1.0f : 1.0f;
+                    proceduralWalkPhase += moveSign * (float) (horizDist * 5.2f);
                 } else {
                     float nearestZero = (float) (Math.round(proceduralWalkPhase / Math.PI) * Math.PI);
                     if (Math.abs(nearestZero - proceduralWalkPhase) > 0.01f) {
-                        proceduralWalkPhase += (nearestZero - proceduralWalkPhase) * 0.4f;
+                        proceduralWalkPhase += (nearestZero - proceduralWalkPhase) * 0.65f;
+                    } else {
+                        proceduralWalkPhase = nearestZero;
                     }
                 }
                 legSwing = (float) Math.sin(proceduralWalkPhase);
             }
 
-            // --- 2. BODY YAW SIMULATION (Prevents Turntable Spinning) ---
-            if (isHead) {
-                // Head items lock instantly to the camera
-                currentBodyYaw = pYaw;
-            } else {
-                // Chest, Waist, and Boots use smooth shoulder tracking (delayed body yaw) to stay on the back!
-                if (dist > 0.02) {
-                    float diff = (pYaw - currentBodyYaw) % 360;
-                    if (diff < -180) diff += 360;
-                    if (diff > 180) diff -= 360;
-                    currentBodyYaw += diff * 0.65f; // Quicker catchup when moving
-                    stationaryTicks = 0;
-                } else {
-                    stationaryTicks++;
-                    float yawDiff = (pYaw - currentBodyYaw) % 360;
-                    if (yawDiff < -180) yawDiff += 360;
-                    if (yawDiff > 180) yawDiff -= 360;
-                    
-                    // Better equilibrium between locked back and natural body rotation
-                    int maxDiff = 45; 
-                    if (Math.abs(yawDiff) > maxDiff) {
-                        float targetBodyYaw = pYaw - (yawDiff > 0 ? maxDiff : -maxDiff);
-                        float catchUp = (targetBodyYaw - currentBodyYaw) % 360;
-                        if (catchUp < -180) catchUp += 360;
-                        if (catchUp > 180) catchUp -= 360;
-                        currentBodyYaw += catchUp * 0.5f; 
-                    }
-                }
+            // --- 2. RESPONSIVE BODY YAW TRACKING (Authentic Chest/Torso Alignment) ---
+            currentBodyYaw = resolveBodyYaw(owner, isHead, isDummy, currentBodyYaw, pYaw, dx, dz, horizDist, isBoots);
+            if (!isHead && !isDummy) {
+                stationaryTicks = horizDist > 0.015 ? 0 : stationaryTicks + 1;
             }
-            currentBodyYaw %= 360;
-            if (currentBodyYaw < 0) currentBodyYaw += 360;
-            if (isDummy) currentBodyYaw = pLoc.getYaw();
 
             // --- 3. PROCEDURAL WING ENGINE ---
             if (isChest) {
@@ -225,7 +219,7 @@ public class ActiveCosmetic {
                 wingFlapPhase += (targetWingFlap - wingFlapPhase) * 0.2f;
             }
 
-            lastWalkLoc = pLoc;
+            lastWalkLoc = pLoc.clone();
 
             // --- 4. CALCULATE LOCAL MOUNT TRANSLATION ---
             float targetY = 0f;
@@ -321,9 +315,11 @@ public class ActiveCosmetic {
                     } else {
                         // --- 5. LOCAL PROCEDURAL ANIMATIONS (Apply before global orbit) ---
                         if (isBoots && originalId.toLowerCase().contains("left")) {
-                            newTrans.add(0, Math.max(0, legSwing * 0.2f), legSwing * 0.35f);
+                            newTrans.add(0, Math.max(0, legSwing * 0.09f), legSwing * 0.16f);
+                            localQ.rotateLocalX(legSwing * 0.30f);
                         } else if (isBoots && originalId.toLowerCase().contains("right")) {
-                            newTrans.add(0, Math.max(0, -legSwing * 0.2f), -legSwing * 0.35f);
+                            newTrans.add(0, Math.max(0, -legSwing * 0.09f), -legSwing * 0.16f);
+                            localQ.rotateLocalX(-legSwing * 0.30f);
                         }
 
                         if (isChest && originalId.toLowerCase().contains("wing_left")) {
@@ -424,6 +420,7 @@ public class ActiveCosmetic {
     }
 
     public void despawn() {
+        if (meRig != null) { meRig.stop(); meRig = null; }
         if (trackingTask != null) trackingTask.cancel();
         for (DisplayWrapper node : activeNodes.values()) {
             if (node instanceof dc.dccosmetics.nms.ProtocolDisplayWrapper pNode) {
@@ -435,4 +432,75 @@ public class ActiveCosmetic {
     }
 
     public CosmeticTemplate getTemplate() { return template; }
+
+    /**
+     * Resolves authentic chest/torso yaw:
+     * - Head cosmetics & non-player mannequins follow entity yaw directly.
+     * - Real players use Paper's server-tracked {@link LivingEntity#getBodyYaw()} ({@code yBodyRot})
+     *   so chest/back/waist/boots cosmetics stay strictly parallel to the player's torso within the
+     *   vanilla ±50° head-look deadzone and rotate 1:1 whenever the chest actually turns.
+     */
+    public static float resolveBodyYaw(LivingEntity owner, boolean isHead, boolean isDummy,
+                                       float currentBodyYaw, float pYaw,
+                                       double dx, double dz, double horizDist, boolean isBoots) {
+        if (isHead || isDummy || !(owner instanceof Player p) || p.hasMetadata("NPC")) {
+            return normalizeYaw360(pYaw);
+        }
+        try {
+            float serverBodyYaw = p.getBodyYaw();
+            if (!Float.isNaN(serverBodyYaw) && !Float.isInfinite(serverBodyYaw)) {
+                return normalizeYaw360(serverBodyYaw);
+            }
+        } catch (Throwable ignored) {}
+        return updateBodyYaw(currentBodyYaw, pYaw, dx, dz, horizDist, isBoots);
+    }
+
+    public static float normalizeYaw360(float yaw) {
+        float a = yaw % 360f;
+        if (a < 0f) a += 360f;
+        return a;
+    }
+
+    /**
+     * Vanilla-faithful fallback body/leg yaw simulation matching Minecraft's {@code LivingEntity.tickHeadTurn}
+     * (±50° idle chest deadzone, ±75° max neck twist, and directional strafe alignment while moving).
+     */
+    public static float updateBodyYaw(float currentBodyYaw, float pYaw, double dx, double dz, double horizDist, boolean isBoots) {
+        if (horizDist > 0.05) {
+            float moveYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+            double pYawRad = Math.toRadians(pYaw);
+            double dotForward = dx * (-Math.sin(pYawRad)) + dz * Math.cos(pYawRad);
+            if (dotForward < -0.01) {
+                moveYaw += 180f;
+            }
+            float moveRel = wrapAngle180(moveYaw - pYaw);
+            float maxStrafe = isBoots ? 45f : 38f;
+            if (Math.abs(moveRel) > maxStrafe) {
+                moveRel = moveRel > 0 ? maxStrafe : -maxStrafe;
+            }
+            float targetYaw = pYaw + moveRel;
+            float diff = wrapAngle180(targetYaw - currentBodyYaw);
+            currentBodyYaw += diff * 0.3f;
+        }
+
+        float neckDiff = wrapAngle180(pYaw - currentBodyYaw);
+        if (neckDiff < -75f) {
+            currentBodyYaw = pYaw + 75f;
+        } else if (neckDiff >= 75f) {
+            currentBodyYaw = pYaw - 75f;
+        }
+        neckDiff = wrapAngle180(pYaw - currentBodyYaw);
+        if (neckDiff * neckDiff > 2500f) {
+            currentBodyYaw += neckDiff * 0.2f;
+        }
+
+        return normalizeYaw360(currentBodyYaw);
+    }
+
+    private static float wrapAngle180(float angle) {
+        float a = angle % 360f;
+        if (a < -180f) a += 360f;
+        if (a > 180f) a -= 360f;
+        return a;
+    }
 }

@@ -384,11 +384,8 @@ public class UnifiedLootService {
         addSeed(cfg, "emperor_boss", "slayer_epic", "Emperor Slayer Scroll (+20%)", "SCROLL", "slayer_epic", 1, 1, 8.0, false, "");
         addSeed(cfg, "emperor_boss", "chrono_slip", "Chrono-Slip Scroll (Mace)", "SCROLL", "chrono_slip", 1, 1, 6.0, false, "");
         addSeed(cfg, "emperor_boss", "stasis_core", "Temporal Stasis Core", "SCROLL", "stasis_core", 1, 1, 5.0, false, "");
-        addSeed(cfg, "emperor_boss", "sovereign_cloak", "&#FFAA00Sovereign Shadow Cloak", "DCE_ITEM", "sovereign_cloak", 1, 1, 3.0, true, "");
-        addSeed(cfg, "emperor_boss", "sovereign_gloves", "&#FFAA00Sovereign War Gloves", "DCE_ITEM", "sovereign_gloves", 1, 1, 3.0, true, "");
-        addSeed(cfg, "emperor_boss", "sovereign_amulet", "&#FFAA00Sovereign Blood Amulet", "DCE_ITEM", "sovereign_amulet", 1, 1, 2.5, true, "");
-        addSeed(cfg, "emperor_boss", "void_sovereign_blade", "&#FFAA00Void Sovereign Greatsword", "DCE_ITEM", "void_sovereign_blade", 1, 1, 2.0, true, "");
-        addSeed(cfg, "emperor_boss", "astral_tesseract", "&#FF5555Astral Tesseract Matrix", "DCE_ITEM", "astral_tesseract", 1, 1, 0.6, true, "");
+        addSeed(cfg, "emperor_boss", "void_sovereign_blade", "&#FFAA00Void Sovereign Greatsword", "DCE_ITEM", "void_sovereign_blade", 1, 1, 3.0, true, "");
+        addSeed(cfg, "emperor_boss", "astral_tesseract", "&#FF5555Astral Tesseract Matrix", "DCE_ITEM", "astral_tesseract", 1, 1, 0.8, true, "");
 
         // 2. Imperial Sentinel / Defender / Enforcer Pool (22% chance on kill)
         cfg.set("pools.imperial_sentinel.trigger_chance_pct", 22.0);

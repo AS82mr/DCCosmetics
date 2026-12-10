@@ -89,6 +89,14 @@ public class VoidWarperListener implements Listener {
 
         if (event.getAction() == Action.PHYSICAL) return;
 
+        var abyssalMgr = DCCosmetics.getInstance().getAbyssalManager();
+        if (abyssalMgr != null && abyssalMgr.getConfig().isBlockVoidWarper() && abyssalMgr.isRestrictedInAbyssal(player)) {
+            event.setCancelled(true);
+            player.playSound(player.getLocation(), Sound.BLOCK_BEACON_DEACTIVATE, 0.7f, 0.75f);
+            player.sendActionBar(ColorUtil.colorize("&c✦ VOID WARPER &8[&7SEALED IN ABYSSAL DREAM&8]"));
+            return;
+        }
+
         Action action = event.getAction();
         boolean isRight = (action == Action.RIGHT_CLICK_AIR || action == Action.RIGHT_CLICK_BLOCK);
         boolean isLeft = (action == Action.LEFT_CLICK_AIR || action == Action.LEFT_CLICK_BLOCK);
@@ -229,11 +237,13 @@ public class VoidWarperListener implements Listener {
 
     private void startEtherwarpPreviewTask() {
         Bukkit.getScheduler().runTaskTimer(DCCosmetics.getInstance(), () -> {
+            var abyssalMgr = DCCosmetics.getInstance().getAbyssalManager();
             for (Player player : Bukkit.getOnlinePlayers()) {
                 UUID uuid = player.getUniqueId();
                 boolean holding = isVoidWarper(player.getInventory().getItemInMainHand())
                         || isVoidWarper(player.getInventory().getItemInOffHand());
-                if (!player.isSneaking() || !holding || player.isDead()) {
+                if (!player.isSneaking() || !holding || player.isDead()
+                        || (abyssalMgr != null && abyssalMgr.getConfig().isBlockVoidWarper() && abyssalMgr.isRestrictedInAbyssal(player))) {
                     removeEtherwarpMarker(uuid);
                     continue;
                 }

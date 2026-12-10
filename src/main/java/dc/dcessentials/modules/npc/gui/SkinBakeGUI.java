@@ -191,6 +191,8 @@ public class SkinBakeGUI implements Listener {
         if (slot == 45) {
             if ("DECO".equals(s.targetType) && decorationEditorGUI != null) {
                 decorationEditorGUI.open(player, s.targetId);
+            } else if (DCCosmetics.getInstance() != null && DCCosmetics.getInstance().getNpcPlacementStudioGUI() != null) {
+                DCCosmetics.getInstance().getNpcPlacementStudioGUI().openDistrictForCharacter(player, s.targetId);
             } else if (npcEditorGUI != null) {
                 npcEditorGUI.open(player, s.targetId);
             } else {
@@ -285,10 +287,19 @@ public class SkinBakeGUI implements Listener {
         }
     }
 
+    private NpcCharacter findCharacter(String id) {
+        var arcReg = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getStoryArcRegistry() : null;
+        if (arcReg != null) {
+            NpcCharacter c = arcReg.getCharacter(id);
+            if (c != null) return c;
+        }
+        return registry.getCharacter(id);
+    }
+
     private void saveProfileOnly(Session s) {
         if ("DECO".equals(s.targetType) && decorationManager != null) {
             decorationManager.save();
-        } else {
+        } else if (registry.getCharacter(s.targetId) != null) {
             registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
         }
     }
@@ -298,19 +309,27 @@ public class SkinBakeGUI implements Listener {
         if ("DECO".equals(s.targetType) && decorationManager != null) {
             DecorationNpc deco = decorationManager.getDecoration(s.targetId);
             if (deco != null) {
-                for (NPC npc : decorationManager.findInstances(deco.getId())) {
-                    if (npc.isSpawned() && npc.getEntity() != null) {
-                        decorationManager.applyDecorationVisuals(npc, deco, npc.getEntity().getWorld().getName());
-                    }
-                }
+                decorationManager.syncDecorationInstances(deco);
             }
         } else {
-            NpcCharacter c = registry.getCharacter(s.targetId);
+            NpcCharacter c = findCharacter(s.targetId);
             if (c != null) {
-                for (NPC npc : zoneManager.findAllCitizensNpc(c.getId())) {
-                    if (npc.isSpawned() && npc.getEntity() != null) {
-                        skinProcessor.applyProfileSkin(npc, npc.getEntity().getWorld().getName(), skinId, c.getSkin(), profile.getSkinRevision());
-                        canonManager.applyProfileEngine(npc, profile, c.getId(), skinId, c.getSkin());
+                var arcReg = DCCosmetics.getInstance().getStoryArcRegistry();
+                var mig = DCCosmetics.getInstance().getCitizensMigrationService();
+                if (arcReg != null && mig != null) {
+                    for (var spec : arcReg.getAnchorsForCharacter(c.getId())) {
+                        if (profile.getBakedModelId() != null) {
+                            spec.setEngineMode(dc.dcessentials.modules.npc.model.NpcEngineMode.MODEL_ENGINE_BAKED);
+                            spec.setModelId(profile.getBakedModelId());
+                        }
+                        arcReg.saveAnchorLocation(spec);
+                        mig.spawnAnchorAllDimensions(spec);
+                    }
+                    var backend = DCCosmetics.getInstance().getPhoenixNpcBackend();
+                    if (backend != null) {
+                        for (Player online : Bukkit.getOnlinePlayers()) {
+                            backend.syncPlayerView(online);
+                        }
                     }
                 }
             }
@@ -322,7 +341,7 @@ public class SkinBakeGUI implements Listener {
             DecorationNpc deco = decorationManager.getDecoration(targetId);
             return deco != null ? deco.getSkinId() : null;
         }
-        NpcCharacter c = registry.getCharacter(targetId);
+        NpcCharacter c = findCharacter(targetId);
         return c != null ? c.getId() : null;
     }
 
@@ -331,7 +350,7 @@ public class SkinBakeGUI implements Listener {
             DecorationNpc deco = decorationManager.getDecoration(targetId);
             return deco != null ? deco.getProfile() : null;
         }
-        NpcCharacter c = registry.getCharacter(targetId);
+        NpcCharacter c = findCharacter(targetId);
         return c != null ? c.getBehaviorProfile() : null;
     }
 

@@ -108,7 +108,7 @@ public class NpcRegistry {
                 "Every relic has a buyer, Agent. Even forbidden imperial schematics.", Material.GOLD_INGOT, "The Grand Auction House - Trading Podium", "auction");
         registerService("valen", "ah", "Auction");
         regAmbient("valen",
-                "Bid fast, trade smart. The zAuctionHouse network never sleeps.",
+                "Bid fast, trade smart. The Grand Auction House never sleeps.",
                 "Rare keystone blueprints fetch millions on the open floor.",
                 "Legitimate trade funds the rebellion better than ten strikes.");
 

@@ -35,7 +35,8 @@ public class CosmeticsCommand implements CommandExecutor {
             if (sender.hasPermission("dccosmetics.admin")) {
                 DCMessage.sendHelp(sender, "&#FCA5A5Admin Commands:");
                 DCMessage.sendHelp(sender, "&#FFFFFF/cosmetics reload &#CBD5E1- Reload configurations");
-                DCMessage.sendHelp(sender, "&#FFFFFF/cosmetics import <file> &#CBD5E1- Import a Blockbench model");
+                DCMessage.sendHelp(sender, "&#FFFFFF/cosmetics import <file> [slot] [modelengine|dccosmetics] &#CBD5E1- Import a Blockbench model (real model via ModelEngine or holograms)");
+                DCMessage.sendHelp(sender, "&#FFFFFF/cosmetics engine <id> <modelengine|dccosmetics> &#CBD5E1- Switch a cosmetic's render engine");
                 DCMessage.sendHelp(sender, "&#FFFFFF/cosmetics scroll <player> <id> &#CBD5E1- Give a cosmetic scroll");
                 DCMessage.sendHelp(sender, "&#FFFFFF/wardrobe admin &#CBD5E1- Open Wardrobe setup GUI");
                 DCMessage.sendHelp(sender, "&#FFFFFF/wardrobe [wand|setup|setspawn|setnpc|setexit] &#CBD5E1- Setup tools");
@@ -70,13 +71,53 @@ public class CosmeticsCommand implements CommandExecutor {
             }
             String filename = args[1];
             String type = args.length >= 3 ? args[2] : "chest";
-            DCCosmetics.getInstance().getBlockbenchImporter().importModel(filename, type, sender);
+            String engineArg = args.length >= 4 ? args[3] : null;
+            DCCosmetics.getInstance().getBlockbenchImporter().importModel(filename, type, sender, engineArg);
             return true;
         }
 
         // =========================================
         // 5. SCROLL GIVER: /cosmetics scroll [give] <player> <id> [color]
         // =========================================
+        if (args.length >= 3 && args[0].equalsIgnoreCase("engine")) {
+            if (!sender.hasPermission("dccosmetics.admin")) return true;
+            java.io.File tf = DCCosmetics.getInstance().getTemplateRegistry().getTemplateFile(args[1]);
+            if (tf == null) {
+                sender.sendMessage(ChatColor.RED + "Unknown cosmetic: " + args[1]);
+                return true;
+            }
+            org.bukkit.configuration.file.YamlConfiguration yc = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(tf);
+            String eng = args[2].equalsIgnoreCase("modelengine") || args[2].equalsIgnoreCase("me") ? "modelengine" : "dccosmetics";
+            yc.set("engine", eng);
+            if (eng.equals("modelengine")) {
+                String modelId = yc.getString("model-id", args[1]);
+                if (!yc.contains("model-id")) yc.set("model-id", modelId);
+                try {
+                    java.io.File impFile = new java.io.File(DCCosmetics.getInstance().getDataFolder(), "imports" + java.io.File.separator + args[1] + ".bbmodel");
+                    if (!impFile.exists()) {
+                        java.io.File[] matches = new java.io.File(DCCosmetics.getInstance().getDataFolder(), "imports").listFiles((d, n) -> n.equalsIgnoreCase(args[1] + ".bbmodel"));
+                        if (matches != null && matches.length > 0) impFile = matches[0];
+                    }
+                    java.io.File megDir = new java.io.File(DCCosmetics.getInstance().getDataFolder().getParentFile(), "ModelEngine" + java.io.File.separator + "blueprints" + java.io.File.separator + "dce");
+                    java.io.File targetBb = new java.io.File(megDir, modelId + ".bbmodel");
+                    if (impFile.exists() && (!targetBb.exists() || dc.dccosmetics.manager.BlockbenchImporter.needsModelEngineNormalization(targetBb))) {
+                        dc.dccosmetics.manager.BlockbenchImporter.exportToModelEngineBlueprint(impFile, targetBb, modelId);
+                        sender.sendMessage(ChatColor.LIGHT_PURPLE + "Exported/converted ModelEngine blueprint -> blueprints/dce/" + modelId + ".bbmodel");
+                    }
+                } catch (Exception ex) {
+                    sender.sendMessage(ChatColor.RED + "Blueprint export warning: " + ex.getMessage());
+                }
+            }
+            try { yc.save(tf); } catch (Exception ex) { sender.sendMessage(ChatColor.RED + "Could not save: " + ex.getMessage()); return true; }
+            DCCosmetics.getInstance().getTemplateRegistry().loadTemplate(tf);
+            DCCosmetics.getInstance().getSculptManager().refreshAllDummies();
+            sender.sendMessage(ChatColor.GREEN + "Cosmetic " + args[1] + " engine -> " + eng);
+            if (eng.equals("modelengine")) {
+                sender.sendMessage(ChatColor.GRAY + "If new/updated blueprint, run /meg reload then /iazip (holograms show until then).");
+            }
+            return true;
+        }
+
         if (args.length >= 3 && args[0].equalsIgnoreCase("scroll")) {
             if (!sender.hasPermission("dccosmetics.admin")) return true;
 

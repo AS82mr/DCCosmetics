@@ -48,12 +48,17 @@ public class SculptManager {
             dummyEntity = dummy;
         }
 
+        activeDummies.put(admin.getUniqueId(), dummyEntity);
+        activeSculptIds.put(admin.getUniqueId(), templateId);
+
         ActiveCosmetic active = new ActiveCosmetic(dummyEntity, template, "#FFFFFF");
+        activeSculpts.put(admin.getUniqueId(), active);
         active.spawn();
 
-        activeDummies.put(admin.getUniqueId(), dummyEntity);
-        activeSculpts.put(admin.getUniqueId(), active);
-        activeSculptIds.put(admin.getUniqueId(), templateId);
+        if (template.isModelEngine() && !dc.dccosmetics.model.ModelEngineCosmeticRig.isBlueprintReady(template)) {
+            admin.sendMessage("§e[DCE] §7ModelEngine blueprint §f'" + template.getModelId()
+                    + "' §7is not loaded with bones yet — showing §bhologram fallback §7until §e/meg reload §7-> §e/iazip§7.");
+        }
     }
 
     private LivingEntity spawnCitizensNPC(Player admin, String templateId, Location loc) {

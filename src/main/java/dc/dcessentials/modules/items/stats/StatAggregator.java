@@ -79,7 +79,10 @@ public class StatAggregator implements Listener {
             cache.remove(player.getUniqueId());
             if (Bukkit.isPrimaryThread() && player.isOnline()) {
                 getSnapshot(player);
-                dc.dcessentials.modules.teleportation.KeystoneLoreTokens.scheduleInventoryRefresh(player);
+                org.bukkit.GameMode gm = player.getGameMode();
+                if (gm != org.bukkit.GameMode.CREATIVE && gm != org.bukkit.GameMode.SPECTATOR) {
+                    dc.dcessentials.modules.teleportation.KeystoneLoreTokens.scheduleInventoryRefresh(player);
+                }
             }
         }
     }

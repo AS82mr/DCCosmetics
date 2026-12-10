@@ -413,7 +413,7 @@ public class PityGUI implements DceGui, Listener {
                         "&f┃ &7Lifetime Pity Triggers: &#34D399" + lifetimeTriggers,
                         " ",
                         "&7Clearance Milestones track triggers at",
-                        "&f1 &8/ &f5 &8/ &f10 &8/ &f25 &8/ &f50 &8/ &f100 &7(+35 DC XP each)."
+                        "&f1 &8/ &f5 &8/ &f10 &8/ &f25 &8/ &f50 &8/ &f100 &7(+35 " + FontImageUtil.dcLogoTag() + " &7XP each)."
                 ),
                 false
         ));

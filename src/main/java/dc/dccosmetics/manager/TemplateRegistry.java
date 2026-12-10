@@ -72,7 +72,8 @@ public class TemplateRegistry {
         if (itemName == null) itemName = config.getString("item_name", null);
         if (itemName == null) itemName = config.getString("display-name", null);
         if (itemName == null) itemName = config.getString("name", id); // Fallback to ID if not set!
-        String slot = config.getString("type", "head");
+        String rawSlot = config.getString("type", "head");
+        String slot = "leggings".equalsIgnoreCase(rawSlot) ? "waist" : rawSlot.toLowerCase();
         String rarity = config.getString("rarity", "uncommon");
         String permission = config.getString("permission", "dccosmetics." + slot + "." + id);
         String iconBase64 = config.getString("display-item", "");
@@ -136,6 +137,10 @@ public class TemplateRegistry {
         }
 
         CosmeticTemplate template = new CosmeticTemplate(id, itemName, slot, rarity, permission, iconBase64, globalOffset, globalScale, globalRotation, allowedColors, lore, attackDurations, attackFades, blockbench, animated, animationType, animationSpeed, footstepParticle, footstepColor, footstepSound, soundVol, soundPitch, nodes, enabled, hidden);
+        template.setEngine(config.getString("engine", "dccosmetics"));
+        template.setModelId(config.getString("model-id", id));
+        template.setModelScale(config.getDouble("model-scale", 1.0));
+        template.setModelAnimation(config.getString("model-animation", "idle"));
         templates.put(id, template);
         templateFiles.put(id, file);
 

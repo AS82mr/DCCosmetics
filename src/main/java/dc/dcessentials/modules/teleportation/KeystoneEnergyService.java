@@ -297,7 +297,7 @@ public class KeystoneEnergyService {
                 }
             } else if (player != null && player.isOnline()) {
                 long remSec = Math.max(1L, (cooldownMs - (now - lastVent) + 999L) / 1000L);
-                DCMessage.sendWarning(player, "Singularity Phase-Vent on cooldown (&#FFFFFF" + remSec + "s&#FDE047) — Matrix OVERLOADED!");
+                DCMessage.sendWarning(player, "Singularity Phase-Vent on cooldown (&#FFFFFF" + remSec + "s&#FDE047) — Matrix Overloaded!");
             }
         }
 

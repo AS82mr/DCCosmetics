@@ -243,6 +243,30 @@ public final class AdaptHook {
         return 0L;
     }
 
+    public static int getHighestSkillLevel(Player player) {
+        if (player == null || !player.isOnline() || !ensureReflection() || getSkillLevelMethod == null) {
+            return 0;
+        }
+        try {
+            Object adapt = adaptInstanceField.get(null);
+            Object server = adapt != null ? getAdaptServerMethod.invoke(adapt) : null;
+            Object adaptPlayer = server != null ? getOnlineAdaptPlayerMethod.invoke(server, player.getUniqueId()) : null;
+            if (adaptPlayer == null) return 0;
+            Object data = getDataMethod.invoke(adaptPlayer);
+            Object rawMap = data != null ? getSkillLinesMethod.invoke(data) : null;
+            if (!(rawMap instanceof Map<?, ?> map)) return 0;
+            int best = 0;
+            for (Object line : map.values()) {
+                if (line != null) {
+                    int lvl = ((Number) getSkillLevelMethod.invoke(line)).intValue();
+                    if (lvl > best) best = lvl;
+                }
+            }
+            return best;
+        } catch (Throwable ignored) {}
+        return 0;
+    }
+
     public static int getTotalSkillLevel(Player player) {
         if (player == null || !player.isOnline() || !ensureReflection() || getSkillLevelMethod == null) {
             return 0;

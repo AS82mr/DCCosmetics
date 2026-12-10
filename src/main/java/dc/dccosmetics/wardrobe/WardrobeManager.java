@@ -28,8 +28,9 @@ public class WardrobeManager {
     private final CameraController cameraController;
     private final Map<UUID, WardrobeSession> activeSessions = new HashMap<>();
 
-    // Debounce navigation inputs so rapid right-clicks cannot skip menus or trigger accidental exit
+    // Debounce navigation inputs so rapid clicks/packets cannot skip menus or double-trigger
     private final Map<UUID, Long> lastNavTime = new HashMap<>();
+    private final Map<UUID, Long> lastConfirmTime = new HashMap<>();
 
     // Multi-User Private Entity Tracking
     private final Map<Integer, UUID> privateEntities = new java.util.concurrent.ConcurrentHashMap<>();
@@ -37,6 +38,13 @@ public class WardrobeManager {
     // Wardrobe Version: 1 = legacy 3D TextDisplays & controller, 2 = Modern UltimateUI
     private int wardrobeVersion = 2;
     private final dc.dccosmetics.wardrobe.ui.WardrobeUltimateUIManager ultimateUIManager;
+    private final WardrobePresetManager presetManager;
+    private final dc.dccosmetics.wardrobe.gui.WardrobeStudioNudgeService studioNudgeService;
+    private final dc.dccosmetics.wardrobe.gui.WardrobeStudioGUI studioGUI;
+
+    // Transient per-player World-UI visibility permissions & Studio live preview tracking
+    private final Map<UUID, org.bukkit.permissions.PermissionAttachment> worldUiAttachments = new HashMap<>();
+    private final Map<UUID, String> studioWorldUiPreviewAngle = new HashMap<>();
 
     // Category & Cosmetic filters
     private final List<String> enabledCategories = new ArrayList<>();
@@ -52,6 +60,9 @@ public class WardrobeManager {
         this.room = room;
         this.cameraController = new CameraController();
         this.ultimateUIManager = new dc.dccosmetics.wardrobe.ui.WardrobeUltimateUIManager(this);
+        this.presetManager = new WardrobePresetManager();
+        this.studioNudgeService = new dc.dccosmetics.wardrobe.gui.WardrobeStudioNudgeService(this);
+        this.studioGUI = new dc.dccosmetics.wardrobe.gui.WardrobeStudioGUI(this);
         loadConfig();
     }
 
@@ -81,9 +92,15 @@ public class WardrobeManager {
         enabledCategories.clear();
         List<String> cats = config.getStringList("categories.enabled");
         if (cats == null || cats.isEmpty()) {
-            enabledCategories.addAll(Arrays.asList("Head", "Chest", "Boots", "Teleport"));
+            enabledCategories.addAll(Arrays.asList("Head", "Chest", "Leggings", "Boots", "Teleport"));
         } else {
-            enabledCategories.addAll(cats);
+            for (String c : cats) {
+                if ("waist".equalsIgnoreCase(c)) {
+                    enabledCategories.add("Leggings");
+                } else {
+                    enabledCategories.add(c);
+                }
+            }
         }
 
         hiddenCosmetics.clear();
@@ -154,6 +171,144 @@ public class WardrobeManager {
         return ultimateUIManager;
     }
 
+    public void syncWorldUiPermissionsOnJoin(Player player) {
+        if (player == null || !player.isOnline()) return;
+        setActiveWorldUiPermission(player, null, false);
+        Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> {
+            if (player.isOnline() && !isInWardrobe(player) && !studioWorldUiPreviewAngle.containsKey(player.getUniqueId())) {
+                setActiveWorldUiPermission(player, null, true);
+            }
+        }, 2L);
+    }
+
+    public void setActiveWorldUiPermission(Player player, String activeAngle, boolean restartWorldUis) {
+        if (player == null || !player.isOnline()) return;
+        org.bukkit.permissions.PermissionAttachment att = worldUiAttachments.get(player.getUniqueId());
+        if (att == null) {
+            att = player.addAttachment(DCCosmetics.getInstance());
+            worldUiAttachments.put(player.getUniqueId(), att);
+        }
+        String normalized = (activeAngle != null && !activeAngle.isEmpty())
+                ? WardrobeRoom.normalizeAngleKey(activeAngle)
+                : null;
+        for (String angle : WardrobeRoom.WORLD_UI_ANGLES) {
+            boolean allow = angle.equals(normalized);
+            att.setPermission("dccosmetics.wardrobe.view." + angle, allow);
+        }
+        player.recalculatePermissions();
+        if (restartWorldUis && ultimateUIManager != null) {
+            ultimateUIManager.restartWorldUisForPlayer(player);
+        }
+    }
+
+    public void cleanupPlayerPermissions(Player player) {
+        if (player == null) return;
+        studioWorldUiPreviewAngle.remove(player.getUniqueId());
+        org.bukkit.permissions.PermissionAttachment att = worldUiAttachments.remove(player.getUniqueId());
+        if (att != null) {
+            try {
+                player.removeAttachment(att);
+                player.recalculatePermissions();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    public void setStudioWorldUiPreview(Player player, String angle) {
+        if (player == null) return;
+        if (angle == null || angle.isEmpty() || "off".equalsIgnoreCase(angle)) {
+            studioWorldUiPreviewAngle.remove(player.getUniqueId());
+            if (!isInWardrobe(player)) {
+                setActiveWorldUiPermission(player, null, true);
+            }
+            return;
+        }
+        ensureWorldUisRegistered();
+        String normalized = WardrobeRoom.normalizeAngleKey(angle);
+        studioWorldUiPreviewAngle.put(player.getUniqueId(), normalized);
+        setActiveWorldUiPermission(player, normalized, true);
+    }
+
+    public void scheduleStartupWorldUiSync() {
+        Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), this::ensureWorldUisRegistered, 60L);
+        Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), this::ensureWorldUisRegistered, 140L);
+    }
+
+    public boolean ensureWorldUisRegistered() {
+        if (wardrobeVersion != 2 || !dc.dccosmetics.wardrobe.ui.WardrobeUltimateUIManager.isAvailable()) {
+            return false;
+        }
+        try {
+            dev.xqedii.ultimateUI.api.UltimateUIAPI api = dev.xqedii.ultimateUI.api.UltimateUIAPI.get();
+            List<String> loaded = api.getWorldUis();
+            boolean missing = false;
+            for (String angle : WardrobeRoom.WORLD_UI_ANGLES) {
+                for (String cont : WardrobeRoom.getContainersForAngle(angle)) {
+                    String id = WardrobeRoom.getModularWorldUiId(angle, cont);
+                    java.io.File f = WardrobeRoom.getWorldUiFile(id);
+                    if (!f.exists()) {
+                        room.saveWorldUiTransform(angle, cont, room.computeDefaultWorldUiTransform(angle, cont), false);
+                        missing = true;
+                    } else if (loaded == null || !loaded.contains(id)) {
+                        missing = true;
+                    }
+                }
+            }
+            if (missing) {
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "uui world reload");
+                DCCosmetics.getInstance().getLogger().info("[Wardrobe][UltimateUI] Reloaded world UIs to register modular wb_* containers.");
+                return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    public String getStudioWorldUiPreview(Player player) {
+        return player != null ? studioWorldUiPreviewAngle.get(player.getUniqueId()) : null;
+    }
+
+    public void refreshWorldUiViewers(String updatedAngle) {
+        String normAngle = WardrobeRoom.normalizeAngleKey(updatedAngle);
+        for (Map.Entry<UUID, WardrobeSession> e : activeSessions.entrySet()) {
+            WardrobeSession session = e.getValue();
+            Player p = session.getPlayer();
+            if (p != null && p.isOnline() && normAngle.equalsIgnoreCase(session.getActiveWorldUiId())) {
+                if (ultimateUIManager != null) {
+                    ultimateUIManager.restartWorldUisForPlayer(p);
+                    int[] delays = {2, 6, 12};
+                    for (int delay : delays) {
+                        Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> {
+                            if (p.isOnline() && isInWardrobe(p) && normAngle.equalsIgnoreCase(session.getActiveWorldUiId())) {
+                                if (session.getCurrentLevel() == WardrobeSession.MenuLevel.CATEGORIES) {
+                                    ultimateUIManager.renderOverview(p, session);
+                                } else if (session.getCurrentLevel() == WardrobeSession.MenuLevel.RARITIES) {
+                                    ultimateUIManager.renderRarities(p, session);
+                                } else if (session.getCurrentLevel() == WardrobeSession.MenuLevel.COSMETICS) {
+                                    ultimateUIManager.renderCosmetics(p, session);
+                                }
+                                room.applyWorldUiPitchToViewer(p, normAngle);
+                            }
+                        }, delay);
+                    }
+                }
+            }
+        }
+        for (Map.Entry<UUID, String> e : studioWorldUiPreviewAngle.entrySet()) {
+            if (normAngle.equalsIgnoreCase(e.getValue())) {
+                Player p = Bukkit.getPlayer(e.getKey());
+                if (p != null && p.isOnline() && !isInWardrobe(p) && ultimateUIManager != null) {
+                    ultimateUIManager.restartWorldUisForPlayer(p);
+                    for (int delay : new int[]{2, 6, 12}) {
+                        Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> {
+                            if (p.isOnline() && !isInWardrobe(p) && normAngle.equalsIgnoreCase(studioWorldUiPreviewAngle.get(p.getUniqueId()))) {
+                                room.applyWorldUiPitchToViewer(p, normAngle);
+                            }
+                        }, delay);
+                    }
+                }
+            }
+        }
+    }
+
     public void registerPrivateEntity(int entityId, UUID owner) {
         privateEntities.put(entityId, owner);
     }
@@ -206,6 +361,10 @@ public class WardrobeManager {
         player.setMetadata("in_wardrobe", new FixedMetadataValue(DCCosmetics.getInstance(), true));
         player.setMetadata("no_tpeffect", new FixedMetadataValue(DCCosmetics.getInstance(), true));
 
+        if (DCCosmetics.getInstance().getEclipseHudService() != null) {
+            DCCosmetics.getInstance().getEclipseHudService().suppressForWardrobe(player);
+        }
+
         WardrobeSession session = new WardrobeSession(this, player, player.getLocation());
         activeSessions.put(player.getUniqueId(), session);
 
@@ -231,6 +390,7 @@ public class WardrobeManager {
     public void exitWardrobe(Player player) {
         WardrobeSession session = activeSessions.remove(player.getUniqueId());
         lastNavTime.remove(player.getUniqueId());
+        lastConfirmTime.remove(player.getUniqueId());
 
         if (session != null) {
             dc.dccosmetics.tpeffects.TpEffectManager tpMgr = DCCosmetics.getInstance().getTpEffectManager();
@@ -247,15 +407,11 @@ public class WardrobeManager {
                 cameraController.unlockCamera(player);
             }
 
-            // Close UltimateUI immediately
+            // Close UltimateUI world UIs & restore visibility permissions
+            setActiveWorldUiPermission(player, studioWorldUiPreviewAngle.get(player.getUniqueId()), true);
             if (ultimateUIManager != null) {
                 ultimateUIManager.closeStudio(player);
             }
-            try {
-                Class<?> apiClass = Class.forName("dev.xqedii.ultimateUI.api.UltimateUIAPI");
-                Object apiInstance = apiClass.getMethod("get").invoke(null);
-                apiClass.getMethod("closeGui", org.bukkit.entity.Player.class).invoke(apiInstance, player);
-            } catch (Throwable ignored) {}
 
             unregisterAllPrivateEntities(player.getUniqueId());
 
@@ -295,14 +451,17 @@ public class WardrobeManager {
             }
 
             player.removeMetadata("in_wardrobe", DCCosmetics.getInstance());
+            if (DCCosmetics.getInstance().getEclipseHudService() != null) {
+                DCCosmetics.getInstance().getEclipseHudService().restoreAfterWardrobe(player);
+            }
 
-            // Post-exit safety sweep: closes any residual UI even after teleportation packets
+            // Post-exit safety sweep: ensures residual HUDs and world UIs stay closed
             Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> {
                 if (player.isOnline()) {
+                    setActiveWorldUiPermission(player, studioWorldUiPreviewAngle.get(player.getUniqueId()), true);
                     if (ultimateUIManager != null) {
                         ultimateUIManager.closeStudio(player);
                     }
-                    Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "uui close " + player.getName());
                     player.removeMetadata("no_tpeffect", DCCosmetics.getInstance());
                 }
             }, 2L);
@@ -352,17 +511,40 @@ public class WardrobeManager {
                 }
                 p.removeMetadata("in_wardrobe", DCCosmetics.getInstance());
                 p.removeMetadata("no_tpeffect", DCCosmetics.getInstance());
+                if (DCCosmetics.getInstance().getEclipseHudService() != null) {
+                    DCCosmetics.getInstance().getEclipseHudService().restoreAfterWardrobe(p);
+                }
             }
             session.cleanup();
         }
         activeSessions.clear();
         privateEntities.clear();
         lastNavTime.clear();
+        lastConfirmTime.clear();
+        studioWorldUiPreviewAngle.clear();
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            cleanupPlayerPermissions(p);
+        }
+        worldUiAttachments.clear();
     }
 
     // ─────────────────────────────────────────────────────────────
-    //  BACK NAVIGATION (with 300ms debounce protection)
+    //  CONFIRM / BACK NAVIGATION (Debounced across Java & Bedrock/Geyser)
     // ─────────────────────────────────────────────────────────────
+
+    public void handleConfirmNavigation(Player player) {
+        WardrobeSession session = getSession(player);
+        if (session == null || session.isInCinematic()) return;
+        if (session.getHud() == null && wardrobeVersion != 2) return;
+
+        long now = System.currentTimeMillis();
+        if (now - lastConfirmTime.getOrDefault(player.getUniqueId(), 0L) < 180L) {
+            return;
+        }
+        lastConfirmTime.put(player.getUniqueId(), now);
+
+        dc.dccosmetics.wardrobe.listener.WardrobePacketListener.processConfirm(player, session);
+    }
 
     public void handleBackNavigation(Player player) {
         WardrobeSession session = getSession(player);
@@ -390,7 +572,9 @@ public class WardrobeManager {
                 session.setScrollWindowOffset(0);
 
                 // Keep camera locked on the category angle when backing out of cosmetics
-                String activeCat = session.getSelectedCategory() != null ? session.getSelectedCategory().toLowerCase() : "overview";
+                String activeCat = session.getSelectedCategory() != null
+                        ? WardrobeRoom.normalizeAngleKey(session.getSelectedCategory())
+                        : "overview";
                 Location catCam = room.getCamera(activeCat);
                 if (catCam != null && session.getCameraController() != null) {
                     session.getCameraController().moveCamera(player, catCam, session);
@@ -457,5 +641,17 @@ public class WardrobeManager {
         } catch (Exception e) {
             DCCosmetics.getInstance().getLogger().warning("[Wardrobe] Camera back failed: " + e.getMessage());
         }
+    }
+
+    public WardrobePresetManager getPresetManager() {
+        return presetManager;
+    }
+
+    public dc.dccosmetics.wardrobe.gui.WardrobeStudioNudgeService getStudioNudgeService() {
+        return studioNudgeService;
+    }
+
+    public dc.dccosmetics.wardrobe.gui.WardrobeStudioGUI getStudioGUI() {
+        return studioGUI;
     }
 }

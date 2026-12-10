@@ -18,12 +18,14 @@ import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class CustomiseGUI implements InventoryHolder {
     private final Player player;
     private final CosmeticTemplate template;
     private final ItemStack heldItem;
     private final Inventory inventory;
+    private final AtomicBoolean actionCompleted = new AtomicBoolean(false);
 
     public CustomiseGUI(Player player, CosmeticTemplate template, ItemStack heldItem) {
         this.player = player;
@@ -114,14 +116,20 @@ public class CustomiseGUI implements InventoryHolder {
     }
 
     public void handleClick(int slot) {
+        if (slot < 0 || slot >= inventory.getSize()) return;
         ItemStack clicked = inventory.getItem(slot);
         if (clicked == null || !clicked.hasItemMeta()) return;
+        if (heldItem == null || heldItem.getType().isAir() || !heldItem.hasItemMeta()) {
+            player.closeInventory();
+            return;
+        }
 
         org.bukkit.configuration.file.YamlConfiguration cfg = DCCosmetics.getInstance().getCustomiseConfig();
         int detachSlot = cfg != null ? cfg.getInt("detachItem.slot", 40) : 40;
 
         int soundSlot = cfg != null ? cfg.getInt("soundItem.slot", 31) : 31;
         if (slot == soundSlot && template.getEquipmentSlot().equalsIgnoreCase("boots")) {
+            if (!actionCompleted.compareAndSet(false, true)) return;
             if (dc.dccosmetics.listener.FootstepListener.MUTED_PLAYERS.contains(player.getUniqueId())) {
                 dc.dccosmetics.listener.FootstepListener.MUTED_PLAYERS.remove(player.getUniqueId());
                 DCCosmetics.getInstance().getLanguageManager().sendMessage(player, "footstep_unmuted");
@@ -135,13 +143,23 @@ public class CustomiseGUI implements InventoryHolder {
         }
 
         if (slot == detachSlot) {
+            if (!actionCompleted.compareAndSet(false, true)) return;
             // DETACH LOGIC
             ItemMeta meta = heldItem.getItemMeta();
+            if (meta == null) {
+                player.closeInventory();
+                return;
+            }
             NamespacedKey idKey = new NamespacedKey(DCCosmetics.getInstance(), "cosmetic_id");
             NamespacedKey cKey = new NamespacedKey(DCCosmetics.getInstance(), "cosmetic_color");
             NamespacedKey origKey = new NamespacedKey(DCCosmetics.getInstance(), "cosmetic_original_name");
 
             String cosmeticId = meta.getPersistentDataContainer().get(idKey, PersistentDataType.STRING);
+            if (cosmeticId == null || cosmeticId.isBlank()) {
+                dc.dcessentials.core.util.DCMessage.sendWarning(player, "No cosmetic scroll is attached to this item anymore.");
+                player.closeInventory();
+                return;
+            }
             String color = meta.getPersistentDataContainer().has(cKey, PersistentDataType.STRING) ? meta.getPersistentDataContainer().get(cKey, PersistentDataType.STRING) : DCCosmetics.getInstance().getSafeColor(template, null);
 
             meta.getPersistentDataContainer().remove(idKey);
@@ -153,7 +171,7 @@ public class CustomiseGUI implements InventoryHolder {
                 meta.getPersistentDataContainer().remove(origKey);
             }
 
-            List<String> lore = meta.hasLore() ? meta.getLore() : new ArrayList<>();
+            List<String> lore = meta.hasLore() && meta.getLore() != null ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
             lore.removeIf(l -> ChatColor.stripColor(l).contains("✦ Cosmetic:"));
             meta.setLore(lore.isEmpty() ? null : lore);
             heldItem.setItemMeta(meta);
@@ -172,7 +190,8 @@ public class CustomiseGUI implements InventoryHolder {
                 DCCosmetics.getInstance().updateCosmeticItem(heldItem);
             }
 
-            player.getInventory().addItem(DCCosmetics.getInstance().createScroll(cosmeticId, color));
+            ItemStack detachedScroll = DCCosmetics.getInstance().createScroll(cosmeticId, color);
+            dc.dcessentials.modules.items.DropOwnershipService.deliverOrDropExclusive(player, player.getLocation(), detachedScroll);
             DCCosmetics.getInstance().getLanguageManager().sendMessage(player, "scroll_detached");
             player.closeInventory();
             return;
@@ -183,18 +202,25 @@ public class CustomiseGUI implements InventoryHolder {
         int maxSlot = cfg != null ? cfg.getInt("colorsMaxSlot", 25) : 25;
         if (slot < startSlot || slot > maxSlot) return;
 
-        if (clicked.getItemMeta().getLore() == null || clicked.getType() == Material.BARRIER) return;
-        
-        String hexColor = ChatColor.stripColor(clicked.getItemMeta().getLore().get(1));
-        
+        ItemMeta clickedMeta = clicked.getItemMeta();
+        if (clickedMeta == null || clickedMeta.getLore() == null || clickedMeta.getLore().size() < 2 || clicked.getType() == Material.BARRIER) return;
+
+        String hexColor = ChatColor.stripColor(clickedMeta.getLore().get(1));
+        if (hexColor == null || !hexColor.matches("^#[0-9a-fA-F]{6}$")) return;
+        if (!actionCompleted.compareAndSet(false, true)) return;
+
         ItemMeta meta = heldItem.getItemMeta();
+        if (meta == null) {
+            player.closeInventory();
+            return;
+        }
         NamespacedKey cKey = new NamespacedKey(DCCosmetics.getInstance(), "cosmetic_color");
         meta.getPersistentDataContainer().set(cKey, PersistentDataType.STRING, hexColor);
 
         heldItem.setItemMeta(meta);
         DCCosmetics.getInstance().updateCosmeticItem(heldItem);
-        
-        String msg = DCCosmetics.getInstance().getLanguageManager().getMessage("cosmetic_dyed").replace("{color}", clicked.getItemMeta().getDisplayName());
+
+        String msg = DCCosmetics.getInstance().getLanguageManager().getMessage("cosmetic_dyed").replace("{color}", clickedMeta.getDisplayName());
         player.sendMessage(msg);
         player.closeInventory();
     }

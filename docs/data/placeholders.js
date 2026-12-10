@@ -63,10 +63,10 @@ window.WIKI_DATA.PLACEHOLDERS_REGISTRY = [
   { ph: "%dragoncote_pet_unlocked_count%", scope: "PAPI", returns: "Integer", audience: "player", desc: "Number of unlocked companions for this player." },
   { ph: "%dragoncote_pet_total_count%", scope: "PAPI", returns: "Integer (15)", audience: "player", desc: "Total registered companions in PetRegistry." },
 
-  // Emperor & World Events
-  { ph: "%dragoncote_active_events_has%", scope: "PAPI + TAB", returns: "true / false", audience: "player", desc: "true when a mini-event or live Emperor encounter is active (drives TAB conditional HUD)." },
-  { ph: "%dragoncote_active_events_header%", scope: "PAPI + TAB", returns: "Header text", audience: "player", desc: "Dynamic section header displayed above active events in TAB." },
-  { ph: "%dragoncote_active_events_line%", scope: "PAPI + TAB", returns: "1–2 compact lines", audience: "player", desc: "Summary of running mini-events and Emperor encounter status." },
+  // Emperor Encounter & Player Action HUD (Server-wide events tracked via /calendar)
+  { ph: "%dragoncote_active_events_has%", scope: "PAPI + TAB", returns: "true / false", audience: "player", desc: "true when the player enters the active Emperor arena or has a personal action event (drives conditional TAB scoreboard)." },
+  { ph: "%dragoncote_active_events_header%", scope: "PAPI + TAB", returns: "Header text", audience: "player", desc: "Dynamic section header displayed above the player action block in TAB (Emperor Encounter / Active Action)." },
+  { ph: "%dragoncote_active_events_line%", scope: "PAPI + TAB", returns: "Status line", audience: "player", desc: "Compact live Emperor encounter or personal action line for the scoreboard." },
   { ph: "%dragoncote_emperor_fighting%", scope: "PAPI + TAB", returns: "true / false", audience: "player", desc: "Whether helly (The Emperor) is alive inside lowercity or simulated via /emperortest scale." },
   { ph: "%dragoncote_emperor_scale%", scope: "PAPI + TAB", returns: "e.g. 1.00x / 1.66x", audience: "player", desc: "Live multiplayer difficulty multiplier: 1.0 for 1 player, +0.33 per extra player in 80m radius." },
   { ph: "%dragoncote_emperor_hp%", scope: "PAPI + TAB", returns: "e.g. 84% / 999", audience: "player", desc: "Tracked Emperor HP percentage or simulated HP." },
@@ -115,5 +115,20 @@ window.WIKI_DATA.PLACEHOLDERS_REGISTRY = [
   { ph: "%dragoncote_bastion_core_level%", scope: "PAPI", returns: "0–5", audience: "player", desc: "Guild Core Townhall tier (Lv 1–5, or 0 if no Bastion)." },
   { ph: "%dragoncote_bastion_power%", scope: "PAPI", returns: "X/Y Ext | Z/W Tur", audience: "player", desc: "Powered Mini Extractors and Turrets connected to the Core via scifi_wire BFS." },
   { ph: "%dragoncote_bastion_standing%", scope: "PAPI + ClaimGUI", returns: "Bastion label", audience: "player", desc: "Identifies the Bastion claim the player is currently standing in." },
-  { ph: "%dragoncote_bastion_claim_<id>%", scope: "PAPI + ClaimGUI", returns: "Claim badge", audience: "player", desc: "Resolves Bastion tier/HP status for a specific GriefPrevention claim ID." }
+  { ph: "%dragoncote_bastion_claim_<id>%", scope: "PAPI + ClaimGUI", returns: "Claim badge", audience: "player", desc: "Resolves Bastion tier/HP status for a specific GriefPrevention claim ID." },
+
+  // LowerCity Slums & Port Heist
+  { ph: "%dragoncote_slums_trust_score%", scope: "PAPI + DCNPC", returns: "Integer (0-500)", audience: "player", desc: "Player's persistent LowerCity Street Trust score." },
+  { ph: "%dragoncote_slums_trust_tier%", scope: "PAPI + DCNPC", returns: "Standing label", audience: "player", desc: "Street Trust rank: Outsider, Known Face, Street Ear, or Syndicate Blood." },
+  { ph: "%dragoncote_slums_trust_badge%", scope: "PAPI + DCNPC", returns: "Colored badge", audience: "player", desc: "Hex-colored Street Trust standing badge." },
+  { ph: "%dragoncote_slums_march_active%", scope: "PAPI", returns: "true / false", audience: "player", desc: "Whether a 2×4 CRIMSON_MINION dominance sweep or bunker panic is currently underway in slums_main." },
+  { ph: "%dragoncote_slums_contract_state%", scope: "PAPI + HUD", returns: "State enum", audience: "player", desc: "Active Smuggler contract state: NONE, TRANSIT, READY_DEADDROP, IMPOUNDED_PORT, or ESCAPING_PORT." },
+  { ph: "%dragoncote_slums_portal_hint%", scope: "PAPI", returns: "Verified doorway clue", audience: "player", desc: "Live active Black Market doorway landmark (only revealed at Syndicate Blood 80+ Street Trust)." },
+
+  // Dynamic Economy & Metric Delta Placeholders (5s transient delta popups)
+  { ph: "%dragoncote_balance%", scope: "PAPI + TAB", returns: "e.g. 3,200$", audience: "player", desc: "Alias %dragoncote_money% — compact comma-formatted Vault currency balance (%dragoncote_balance_raw% for plain number)." },
+  { ph: "%dragoncote_balance_dynamic%", scope: "PAPI + TAB", returns: "e.g. 3,200$ (+700)", audience: "player", desc: "Alias %dragoncote_money_dynamic% — Vault balance with a 5s emerald/red (+/-Δ) progression popup on changes." },
+  { ph: "%dragoncote_tesseract_dynamic%", scope: "PAPI + TAB", returns: "e.g. 147 (+4)", audience: "player", desc: "Alias %dragoncote_keystone_energy_dynamic% — Tesseract Energy with a 5s emerald/red (+/-Δ) change indicator." },
+  { ph: "%dragoncote_heat_dynamic%", scope: "PAPI + TAB", returns: "e.g. 6 (+6)", audience: "player", desc: "Alias %dragoncote_keystone_heat_dynamic% — Timeline Heat with a 5s thermal-colored change indicator (red on heat rise, emerald on cooling)." },
+  { ph: "%dragoncote_microcharges_dynamic%", scope: "PAPI + TAB", returns: "e.g. 218 (-12)", audience: "player", desc: "Alias %dragoncote_keystone_micro_dynamic% — Microcharge buffer with a 5s emerald/red (+/-Δ) change indicator." }
 ];

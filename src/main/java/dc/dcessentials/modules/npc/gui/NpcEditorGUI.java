@@ -1,36 +1,61 @@
 package dc.dcessentials.modules.npc.gui;
 
 import dc.dccosmetics.DCCosmetics;
+import dc.dcessentials.core.gui.DceGui;
+import dc.dcessentials.core.gui.GemShopGuiFrame;
+import dc.dcessentials.core.gui.GuiHeadCatalog;
+import dc.dcessentials.core.util.ColorUtil;
 import dc.dcessentials.core.util.DCMessage;
 import dc.dcessentials.modules.npc.NpcCanonManager;
 import dc.dcessentials.modules.npc.NpcRegistry;
 import dc.dcessentials.modules.npc.NpcZoneManager;
+import dc.dcessentials.modules.npc.StoryArcRegistry;
+import dc.dcessentials.modules.npc.backend.PhoenixNpcBackend;
+import dc.dcessentials.modules.npc.migration.CitizensMigrationService;
+import dc.dcessentials.modules.npc.model.NpcAnchorSpec;
 import dc.dcessentials.modules.npc.model.NpcCharacter;
-import dc.dcessentials.modules.npc.model.NpcStage;
+import dc.dcessentials.modules.npc.model.NpcEngineMode;
 import dc.dcessentials.modules.npc.model.NpcZone;
-import dc.dcessentials.modules.npc.util.DragoncoteColor;
-import net.citizensnpcs.api.CitizensAPI;
-import net.citizensnpcs.api.npc.NPC;
+import dc.dcessentials.modules.npc.model.StoryStep;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
+import org.jetbrains.annotations.NotNull;
 
+import java.io.File;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
- * 54-Slot Visual Management & Dossier Editor GUI for Citizens Questline NPCs.
- * Opened via Editor Wand (/dcnpc wand edit) or /dcnpc editor.
+ * 54-Slot PhoenixNPC Character Dossier & Multi-Stage Anchor Editor (/dcnpc edit <id>).
+ * Manages per-stage anchors, yaw/rotation, scale, pose, look-at-player, ModelEngine rigs,
+ * Skin Baking, visibility rules, and Storyline Stages & Rewards.
  */
 public class NpcEditorGUI implements Listener {
+
+    private enum PromptType {
+        NEW_ANCHOR_KEY,
+        VISIBILITY_RULE,
+        IDLE_ANIMATION,
+        INTERACT_ANIMATION
+    }
+
+    private record ChatPrompt(String charId, String anchorId, PromptType type) {}
+
+    private static final String[] POSES = {"STANDING", "SNEAKING", "SLEEPING", "SWIMMING"};
+    private static final String[] COMMON_ANIMS = {"idle", "work", "talk", "wave", "sit"};
 
     private final NpcRegistry registry;
     private final NpcZoneManager zoneManager;
@@ -42,7 +67,7 @@ public class NpcEditorGUI implements Listener {
     private WarpMenuGUI warpMenuGUI;
     private SkinBakeGUI skinBakeGUI;
 
-    private final Map<UUID, String> viewingCharId = new HashMap<>();
+    private final Map<UUID, ChatPrompt> chatPrompts = new ConcurrentHashMap<>();
 
     public NpcEditorGUI(NpcRegistry registry, NpcZoneManager zoneManager, NpcCanonManager canonManager) {
         this.registry = registry;
@@ -50,470 +75,836 @@ public class NpcEditorGUI implements Listener {
         this.canonManager = canonManager;
     }
 
-    public void setStageEditorGUI(NpcStageEditorGUI stageEditorGUI) {
-        this.stageEditorGUI = stageEditorGUI;
-    }
-
-    public void setTrackerGUI(NpcTrackerGUI trackerGUI) {
-        this.trackerGUI = trackerGUI;
-    }
-
-    public void setEngineSelectorGUI(NpcEngineSelectorGUI engineSelectorGUI) {
-        this.engineSelectorGUI = engineSelectorGUI;
-    }
-
-    public void setWarpMenuGUI(WarpMenuGUI warpMenuGUI) {
-        this.warpMenuGUI = warpMenuGUI;
-    }
-
-    public void setSkinBakeGUI(SkinBakeGUI skinBakeGUI) {
-        this.skinBakeGUI = skinBakeGUI;
-    }
+    public void setStageEditorGUI(NpcStageEditorGUI stageEditorGUI) { this.stageEditorGUI = stageEditorGUI; }
+    public void setTrackerGUI(NpcTrackerGUI trackerGUI) { this.trackerGUI = trackerGUI; }
+    public void setEngineSelectorGUI(NpcEngineSelectorGUI engineSelectorGUI) { this.engineSelectorGUI = engineSelectorGUI; }
+    public void setWarpMenuGUI(WarpMenuGUI warpMenuGUI) { this.warpMenuGUI = warpMenuGUI; }
+    public void setSkinBakeGUI(SkinBakeGUI skinBakeGUI) { this.skinBakeGUI = skinBakeGUI; }
 
     public void open(Player player, String charId) {
+        open(player, charId, null);
+    }
+
+    public void open(Player player, String charId, String selectedAnchorId) {
+        if (player == null || !player.isOnline()) return;
         if (charId != null && charId.contains(":")) {
             charId = charId.split(":")[0];
         }
-        NpcCharacter c = registry.getCharacter(charId);
+        String cleanId = charId != null ? charId.trim().toLowerCase(Locale.ROOT) : "corvus";
+        NpcCharacter c = resolveCharacter(cleanId);
         if (c == null) {
-            player.sendMessage(DragoncoteColor.PREFIX_ERROR + "Character '" + charId + "' not found in registry.");
+            DCMessage.sendError(player, "Character &#FFFFFF" + cleanId + " &#FCA5A5not found in registry.");
             return;
         }
-
-        viewingCharId.put(player.getUniqueId(), c.getId().toLowerCase());
-        Inventory inv = Bukkit.createInventory(null, 54, "§8[NPC Editor] §d" + c.getShortName() + " §7(" + c.getRole() + ")");
-
-        // Filler
-        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-        ItemMeta pMeta = pane.getItemMeta();
-        if (pMeta != null) {
-            pMeta.setDisplayName("§7");
-            pane.setItemMeta(pMeta);
-        }
-        for (int i = 0; i < 54; i++) {
-            inv.setItem(i, pane);
-        }
-
-        // Slot 4: Character Header
-        ItemStack head = new ItemStack(c.getIcon() != null ? c.getIcon() : Material.PLAYER_HEAD);
-        ItemMeta hMeta = head.getItemMeta();
-        if (hMeta != null) {
-            hMeta.setDisplayName(DragoncoteColor.colorize(c.getHexColor() + "&l" + c.getShortName() + " &7[" + c.getRole() + "]"));
-            List<String> lore = new ArrayList<>();
-            lore.add("§8Unique ID: " + c.getId());
-            lore.add("§7Full Name: §f" + c.getFullName());
-            lore.add("§7Faction: " + registry.getFactionHex(c.getFaction()) + c.getFaction().toUpperCase());
-            lore.add("§7Sector: §e" + c.getSector());
-            lore.add("§7District Zone: §b" + (c.getZoneId() != null ? c.getZoneId().toUpperCase() : "GENERAL"));
-            lore.add("§f");
-            lore.add("§7Tag Preview: " + registry.getOverheadTag(c.getId(), player.getWorld().getName()));
-            lore.add("§7Signature Quote: §o\"" + c.getQuote() + "\"");
-            hMeta.setLore(lore);
-            head.setItemMeta(hMeta);
-        }
-        inv.setItem(4, head);
-
-        // Slot 11: NPC Rendering Engine (Citizens vs ModelEngine)
-        boolean isMeg = c.getEngineType().equalsIgnoreCase("MODEL_ENGINE");
-        ItemStack engineItem = new ItemStack(isMeg ? Material.ARMOR_STAND : Material.PLAYER_HEAD);
-        ItemMeta engMeta = engineItem.getItemMeta();
-        if (engMeta != null) {
-            engMeta.setDisplayName("§5§lNPC Rendering Engine");
-            List<String> lore = new ArrayList<>();
-            lore.add("§7Active Engine: " + (isMeg ? "§6§lModelEngine 3D Rig" : "§a§lCitizens Humanoid"));
-            lore.add("§7Model ID: §e" + c.getModelId());
-            lore.add("§f");
-            lore.add("§7• Citizens: Standard player NPC, full skin per world support.");
-            lore.add("§7• ModelEngine: 3D animated scene rig (Cookieseller, Blacksmith, etc).");
-            lore.add("§f");
-            lore.add("§e▶ Click to switch engine or choose animated 3D rig!");
-            engMeta.setLore(lore);
-            engineItem.setItemMeta(engMeta);
-        }
-        inv.setItem(11, engineItem);
-
-        // Slot 19: Stages & Chapters Visual Editor
-        ItemStack stagesItem = new ItemStack(Material.WRITABLE_BOOK);
-        ItemMeta sMeta = stagesItem.getItemMeta();
-        if (sMeta != null) {
-            sMeta.setDisplayName("§e§lQuest Stages & Chapters Editor");
-            List<String> lore = new ArrayList<>();
-            lore.add("§7Total Configured Chapters: §e" + c.getStages().size());
-            if (c.getStages().isEmpty()) {
-                lore.add("  §8(No active stages configured)");
-            } else {
-                for (Map.Entry<Integer, NpcStage> entry : c.getStages().entrySet()) {
-                    NpcStage st = entry.getValue();
-                    lore.add("  §eCh." + entry.getKey() + ": §f" + st.getTitle() + " §a($" + String.format("%.0f", st.getCashReward()) + ")");
-                }
-            }
-            lore.add("§f");
-            lore.add("§e▶ Left-Click: §fOpen Full Chapter Stages & Rewards Editor");
-            lore.add("§6▶ Right-Click: §fPrint Dialogue Transcript to Chat");
-            sMeta.setLore(lore);
-            stagesItem.setItemMeta(sMeta);
-        }
-        inv.setItem(19, stagesItem);
-
-        // Slot 21: Anchor Coordinates & Recalibration
-        ItemStack anchorItem = new ItemStack(Material.COMPASS);
-        ItemMeta aMeta = anchorItem.getItemMeta();
-        if (aMeta != null) {
-            aMeta.setDisplayName("§b§lDimensional Anchor & Coordinates");
-            Location liveLoc = canonManager.getLiveLocation(c.getId());
-            List<String> lore = new ArrayList<>();
-            if (liveLoc != null && liveLoc.getWorld() != null) {
-                lore.add("§7Saved Anchor: §f" + liveLoc.getWorld().getName() +
-                        " (" + liveLoc.getBlockX() + ", " + liveLoc.getBlockY() + ", " + liveLoc.getBlockZ() + ")");
-                lore.add("§7Facing Yaw: §e" + String.format("%.1f°", liveLoc.getYaw()));
-            } else {
-                lore.add("§cAnchor not yet calibrated via Setup Wand.");
-            }
-            lore.add("§f");
-            if (c.getSector() == 1) {
-                lore.add("§7Replication: §a1:1 Active across all 3 Spawn dimensions!");
-            } else {
-                lore.add("§7Deployment: §eSingle instance in LowerCity!");
-            }
-            lore.add("§f");
-            lore.add("§e▶ Click to Recalibrate Anchor to your current position!");
-            aMeta.setLore(lore);
-            anchorItem.setItemMeta(aMeta);
-        }
-        inv.setItem(21, anchorItem);
-
-        // Slot 23: Dimensional Skins & Texture Directories
-        ItemStack skinItem = new ItemStack(Material.PLAYER_HEAD);
-        ItemMeta skMeta = skinItem.getItemMeta();
-        if (skMeta != null) {
-            skMeta.setDisplayName("§d§lDimensional Skins & Textures");
-            List<String> lore = new ArrayList<>();
-            lore.add("§7• Prime (spawn_main): §f" + c.getSkin());
-            lore.add("§7• Sub-Zero (spawn_snow): §b" + c.getSkinSnow());
-            lore.add("§7• Void/Glitch (spawn_bw): §8" + c.getSkinBw() + " (Monochromatic)");
-
-            java.io.File skinDir = DCCosmetics.getInstance().getSkinProcessor().getNpcDirectory(c.getId());
-            java.io.File localFile = new java.io.File(skinDir, "default.png");
-            if (localFile.exists()) {
-                lore.add("§7• Local File: §a✔ default.png present in /npcs/" + c.getId() + "/");
-            } else {
-                lore.add("§7• Local File: §7✖ No default.png in /npcs/" + c.getId() + "/");
-            }
-
-            lore.add("§f");
-            lore.add("§a▶ Left-Click: §fOpen Skin & .bbmodel Baker GUI");
-            lore.add("§6▶ Right-Click: §fQuick refresh skin in this world");
-            skMeta.setLore(lore);
-            skinItem.setItemMeta(skMeta);
-        }
-        inv.setItem(23, skinItem);
-
-        // Slot 25: Rotation & Facing
-        ItemStack rotItem = new ItemStack(Material.CLOCK);
-        ItemMeta rMeta = rotItem.getItemMeta();
-        if (rMeta != null) {
-            rMeta.setDisplayName("§a§lFacing & Rotation Control");
-            List<String> lore = new ArrayList<>();
-            NPC inWorld = zoneManager.findCitizensNpc(c.getId(), player.getWorld().getName());
-            if (inWorld != null && inWorld.isSpawned() && inWorld.getEntity() != null) {
-                lore.add("§7Current Yaw: §e" + String.format("%.1f°", inWorld.getEntity().getLocation().getYaw()));
-            } else {
-                lore.add("§cNPC not currently spawned in this world.");
-            }
-            lore.add("§f");
-            lore.add("§e▶ Left-Click: §fRotate +15°");
-            lore.add("§e▶ Right-Click: §fRotate -15°");
-            lore.add("§e▶ Shift + Click: §fSnap to face you directly");
-            rMeta.setLore(lore);
-            rotItem.setItemMeta(rMeta);
-        }
-        inv.setItem(25, rotItem);
-
-        // Slot 29: Completion Behavior
-        ItemStack behaviorItem = new ItemStack(Material.ENDER_PEARL);
-        ItemMeta bMeta = behaviorItem.getItemMeta();
-        if (bMeta != null) {
-            bMeta.setDisplayName("§6§lQuest Completion Behavior");
-            List<String> lore = new ArrayList<>();
-            lore.add("§7Current Setting: §e§l" + c.getCompletionBehavior());
-            lore.add("§f");
-            lore.add("§7• §fSTAY_IN_WORLD: §7Remains anchored in world.");
-            lore.add("§7• §fWALK_PATROL_PATH: §7Walks navigation route.");
-            lore.add("§7• §fPOOF_DESPAWN: §7Fades in portal particles.");
-            lore.add("§f");
-            lore.add("§e▶ Click to cycle completion behavior");
-            bMeta.setLore(lore);
-            behaviorItem.setItemMeta(bMeta);
-        }
-        inv.setItem(29, behaviorItem);
-
-        // Slot 31: Rewards & Economics
-        ItemStack rewardsItem = new ItemStack(Material.GOLD_INGOT);
-        ItemMeta rewMeta = rewardsItem.getItemMeta();
-        if (rewMeta != null) {
-            rewMeta.setDisplayName("§6§lStage Rewards & Economics");
-            List<String> lore = new ArrayList<>();
-            NpcStage stage1 = c.getStage(1);
-            if (stage1 != null) {
-                lore.add("§7Ch.1 Cash Reward: §a$" + String.format("%.2f", stage1.getCashReward()));
-                lore.add("§7Ch.1 Mastery XP: §b+15 XP");
-                lore.add("§7Ch.1 Reward Item: §f" + stage1.getRewardItemName());
-                lore.add("§7Ch.1 Command: §e/" + stage1.getExecutionCommand());
-            } else {
-                lore.add("§7Standard Baseline: §a$500.00 | +15 Mastery XP");
-            }
-            lore.add("§f");
-            lore.add("§e▶ Left-Click: §fOpen Full Stages & Rewards Editor");
-            lore.add("§6▶ Right-Click: §fCommand Help to set custom rewards");
-            rewMeta.setLore(lore);
-            rewardsItem.setItemMeta(rewMeta);
-        }
-        inv.setItem(31, rewardsItem);
-
-        // Slot 33: Bound District Warp
-        ItemStack warpItem = new ItemStack(Material.ENDER_EYE);
-        ItemMeta wMeta = warpItem.getItemMeta();
-        if (wMeta != null) {
-            String zoneId = c.getZoneId() != null ? c.getZoneId() : "command";
-            NpcZone zone = zoneManager.getZone(zoneId);
-            wMeta.setDisplayName("§3§lBound District Warp");
-            List<String> lore = new ArrayList<>();
-            lore.add("§7Assigned District: §b" + (zone != null ? zone.getDisplayName() : zoneId));
-            lore.add("§7Warp Shortcut: §e/warp " + (zone != null ? zone.getId() : zoneId));
-            if (c.getServiceCommand() != null) {
-                lore.add("§7Service Trigger: §f/" + c.getServiceCommand());
-            }
-            lore.add("§f");
-            lore.add("§e▶ Left-Click: §fSelect / Bind Warp in Menu");
-            lore.add("§a▶ Right-Click: §fFast Travel / Test Warp to Anchor");
-            wMeta.setLore(lore);
-            warpItem.setItemMeta(wMeta);
-        }
-        inv.setItem(33, warpItem);
-
-        // Slot 45: Back to District Sub-Menu
-        ItemStack back = new ItemStack(Material.ARROW);
-        ItemMeta backMeta = back.getItemMeta();
-        if (backMeta != null) {
-            backMeta.setDisplayName("§c§l◀ Back to District Menu");
-            back.setItemMeta(backMeta);
-        }
-        inv.setItem(45, back);
-
-        // Slot 49: Close
-        ItemStack close = new ItemStack(Material.BARRIER);
-        ItemMeta cMeta = close.getItemMeta();
-        if (cMeta != null) {
-            cMeta.setDisplayName("§c§lClose Editor");
-            close.setItemMeta(cMeta);
-        }
-        inv.setItem(49, close);
-
-        player.openInventory(inv);
-        player.playSound(player.getLocation(), Sound.BLOCK_CHEST_OPEN, 0.8f, 1.2f);
+        EditorHolder holder = new EditorHolder(player, c, selectedAnchorId);
+        player.playSound(player.getLocation(), Sound.BLOCK_CHEST_OPEN, 0.7f, 1.25f);
+        GemShopGuiFrame.transition(player, holder.getInventory());
     }
 
-    @EventHandler
+    private NpcCharacter resolveCharacter(String charId) {
+        DCCosmetics plugin = DCCosmetics.getInstance();
+        StoryArcRegistry arcReg = plugin != null ? plugin.getStoryArcRegistry() : null;
+        if (arcReg != null) {
+            NpcCharacter c = arcReg.getCharacter(charId);
+            if (c != null) return c;
+        }
+        return registry.getCharacter(charId);
+    }
+
+    private final class EditorHolder implements DceGui {
+        private final Player viewer;
+        private final Inventory inventory;
+        private final Map<Integer, Consumer<ClickType>> actions = new HashMap<>();
+        private NpcCharacter character;
+        private String selectedAnchorId;
+
+        EditorHolder(Player viewer, NpcCharacter character, String selectedAnchorId) {
+            this.viewer = viewer;
+            this.character = character;
+            this.selectedAnchorId = selectedAnchorId;
+            String title = ColorUtil.colorize("&#1E293B&lNPC Editor &8| "
+                    + (character.getHexColor() != null ? character.getHexColor() : "&#84E2CD")
+                    + "&l" + character.getShortName());
+            this.inventory = Bukkit.createInventory(this, 54, title);
+            render();
+        }
+
+        @Override
+        public @NotNull Inventory getInventory() { return inventory; }
+
+        void render() {
+            actions.clear();
+            GemShopGuiFrame.applyChrome(inventory, -1, -1);
+
+            DCCosmetics plugin = DCCosmetics.getInstance();
+            StoryArcRegistry arcReg = plugin != null ? plugin.getStoryArcRegistry() : null;
+            CitizensMigrationService mig = plugin != null ? plugin.getCitizensMigrationService() : null;
+            PhoenixNpcBackend backend = plugin != null ? plugin.getPhoenixNpcBackend() : null;
+
+            NpcCharacter refreshed = resolveCharacter(character.getId());
+            if (refreshed != null) character = refreshed;
+
+            List<NpcAnchorSpec> anchors = arcReg != null
+                    ? new ArrayList<>(arcReg.getAnchorsForCharacter(character.getId()))
+                    : Collections.emptyList();
+            NpcAnchorSpec selected = resolveSelectedAnchor(anchors);
+
+            // Slot 0: Character Dossier Header
+            List<String> idLore = new ArrayList<>();
+            idLore.add(" ");
+            idLore.add("&7┃ ID: &#FFFFFF" + character.getId());
+            idLore.add("&7┃ Full Name: &#FFFFFF" + character.getFullName());
+            idLore.add("&7┃ Role: &#FDE047" + character.getRole());
+            idLore.add("&7┃ District: &#38BDF8" + (character.getDistrict() != null ? character.getDistrict().getFullTitle() : "Sanctuary"));
+            idLore.add("&7┃ Placed Anchors: &#0CBF93" + anchors.size());
+            if (character.getQuote() != null && !character.getQuote().isBlank()) {
+                idLore.add(" ");
+                idLore.add("&7\"&o" + character.getQuote() + "&7\"");
+            }
+            inventory.setItem(0, GemShopGuiFrame.createSimpleItem(
+                    character.getIcon() != null ? character.getIcon() : Material.PLAYER_HEAD,
+                    (character.getHexColor() != null ? character.getHexColor() : "&#84E2CD") + "&l" + character.getShortName(),
+                    idLore, false
+            ));
+
+            // Slot 2: Rendering Engine & 3D Model Selector
+            NpcEngineMode mode = selected != null ? selected.getEngineMode() : NpcEngineMode.parse(character.getEngineType());
+            String activeModel = selected != null && selected.getModelId() != null
+                    ? selected.getModelId() : character.getModelId();
+            List<String> engLore = new ArrayList<>();
+            engLore.add(" ");
+            engLore.add("&7┃ Anchor: &#FFFFFF" + (selected != null ? selected.getAnchorId() : "Unplaced"));
+            engLore.add("&7┃ Engine Mode: &#C084FC" + mode.name());
+            engLore.add("&7┃ 3D Model ID: &#FBBF24" + (activeModel != null && !activeModel.isBlank() ? activeModel : "None (Player Rig)"));
+            engLore.add("&7┃ Idle Anim: &#38BDF8" + (selected != null ? selected.getIdleAnimation() : "idle"));
+            engLore.add(" ");
+            engLore.add("&#0CBF93» Left-Click: Choose 3D Model & Anims");
+            engLore.add("&#FBBF24» Right-Click: Cycle Engine Mode");
+            inventory.setItem(2, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.PITY_ALL_TRACKS,
+                    "&#C084FC&lEngine & 3D Models",
+                    engLore, mode.isModelEngine()
+            ));
+            actions.put(2, click -> {
+                if (click.isRightClick()) {
+                    if (selected == null) {
+                        DCMessage.sendWarning(viewer, "Place an anchor first before cycling engine mode.");
+                        return;
+                    }
+                    NpcEngineMode[] vals = NpcEngineMode.values();
+                    NpcEngineMode next = vals[(selected.getEngineMode().ordinal() + 1) % vals.length];
+                    selected.setEngineMode(next);
+                    character.setEngineType(next.isModelEngine() ? "MODEL_ENGINE" : "PLAYER");
+                    persistAnchorAndRespawn(selected, arcReg, mig);
+                    DCMessage.sendGeneral(viewer, "Switched &#FFFFFF" + selected.getAnchorId() + " &#0CBF93-> &#C084FC" + next.name());
+                    GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+                } else if (engineSelectorGUI != null) {
+                    engineSelectorGUI.openForAnchor(viewer, character.getId(), selected != null ? selected.getAnchorId() : null);
+                }
+            });
+
+            // Slot 4: Storyline Steps & Stage Rewards Editor
+            List<StoryStep> steps = arcReg != null ? arcReg.getStepsForCharacter(character.getId()) : Collections.emptyList();
+            List<String> stepLore = new ArrayList<>();
+            stepLore.add(" ");
+            stepLore.add("&7┃ Storyline Steps: &#FBBF24" + steps.size());
+            if (steps.isEmpty()) {
+                stepLore.add("  &8(Legacy stages: " + character.getStages().size() + ")");
+            } else {
+                int shown = 0;
+                for (StoryStep st : steps) {
+                    if (shown++ >= 5) {
+                        stepLore.add("  &8... +" + (steps.size() - 5) + " more steps");
+                        break;
+                    }
+                    String rewStr = st.getRewards().getCash() > 0
+                            ? " &#0CBF93($" + (int) st.getRewards().getCash() + ")" : "";
+                    stepLore.add("  &7• &#FFFFFF" + st.getStepId() + rewStr);
+                }
+            }
+            stepLore.add(" ");
+            stepLore.add("&#0CBF93» Left-Click: Edit Stages, Rewards & Triggers");
+            stepLore.add("&#38BDF8» Right-Click: Print Step Dossier to Chat");
+            inventory.setItem(4, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.PITY_MILESTONES,
+                    "&#FBBF24&lStages & Rewards",
+                    stepLore, !steps.isEmpty()
+            ));
+            actions.put(4, click -> {
+                if (click.isRightClick()) {
+                    printStepsDossier(viewer, character, steps);
+                } else if (stageEditorGUI != null) {
+                    stageEditorGUI.open(viewer, character.getId());
+                }
+            });
+
+            // Slot 6: Skin & .bbmodel Baker
+            var skinProc = plugin != null ? plugin.getSkinProcessor() : null;
+            boolean hasPng = skinProc != null && skinProc.hasLocalPng(character.getId());
+            boolean hasPrime = skinProc != null && skinProc.hasSignedCache(character.getId(), "prime");
+            List<String> skLore = new ArrayList<>();
+            skLore.add(" ");
+            skLore.add("&7┃ Skin Key: &#FFFFFF" + character.getSkin());
+            skLore.add("&7┃ Local PNG: " + (hasPng ? "&#0CBF93✔ default.png" : "&8✖ None"));
+            skLore.add("&7┃ Signed Cache: " + (hasPrime ? "&#0CBF93✔ Baked" : "&8Not Baked"));
+            skLore.add(" ");
+            skLore.add("&#0CBF93» Left-Click: Open Skin & .bbmodel Baker");
+            skLore.add("&#38BDF8» Right-Click: Live Respawn All Anchors");
+            inventory.setItem(6, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.DROP_AMETHYST_ORB,
+                    "&#EC4899&lSkin & Baker",
+                    skLore, false
+            ));
+            actions.put(6, click -> {
+                if (click.isRightClick()) {
+                    int n = respawnAllCharacterAnchors(character, arcReg, mig);
+                    DCMessage.sendGeneral(viewer, "Refreshed &#FFFFFF" + n + " &#0CBF93anchor(s) for " + character.getShortName() + ".");
+                    GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+                } else if (skinBakeGUI != null) {
+                    skinBakeGUI.openChar(viewer, character.getId());
+                }
+            });
+
+            // Slot 8: Quick TP
+            inventory.setItem(8, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.CAT_GLOBAL,
+                    "&#38BDF8&lTeleport to NPC",
+                    List.of(" ", "&7Teleports to the selected anchor", "&7(or district hub if unplaced)."),
+                    false
+            ));
+            actions.put(8, click -> teleportToAnchor(viewer, selected));
+
+            // Row 1 inside Canvas (10..15): Multi-Stage Anchor Tabs + [+ New Stage Anchor]
+            int tabSlotIdx = 0;
+            int[] anchorSlots = {10, 11, 12, 13, 14, 15};
+            for (NpcAnchorSpec a : anchors) {
+                if (tabSlotIdx >= anchorSlots.length - (anchors.size() < anchorSlots.length ? 1 : 0)) break;
+                int s = anchorSlots[tabSlotIdx++];
+                boolean isSel = selected != null && a.getAnchorId().equalsIgnoreCase(selected.getAnchorId());
+                boolean isLive = backend != null && backend.hasAnchor(a.getAnchorId());
+                List<String> aLore = new ArrayList<>();
+                aLore.add(" ");
+                aLore.add("&7┃ Key: &#FFFFFF" + a.getAnchorKey());
+                aLore.add("&7┃ World: &#FFFFFF" + a.getWorldName() + " &8(" + (int) a.getX() + ", " + (int) a.getY() + ", " + (int) a.getZ() + ")");
+                aLore.add("&7┃ Engine: &#C084FC" + a.getEngineMode().name()
+                        + (a.getModelId() != null ? " &8(" + a.getModelId() + ")" : ""));
+                aLore.add("&7┃ Rule: &#FDE047" + (a.getVisibilityRule().isBlank() ? "Always Visible" : a.getVisibilityRule()));
+                aLore.add("&7┃ Live: " + (isLive ? "&#0CBF93✔ Active" : "&#EF4444✖ Not Spawned"));
+                aLore.add(" ");
+                aLore.add(isSel ? "&#0CBF93✔ Selected for Editing" : "&#38BDF8» Left-Click: Select Anchor");
+                aLore.add("&#FBBF24» Shift+Left: Teleport Here");
+                aLore.add("&#0CBF93» Right-Click: Move THIS Anchor to Feet");
+                inventory.setItem(s, GemShopGuiFrame.createSimpleItem(
+                        isSel ? Material.LIME_CONCRETE : Material.CYAN_TERRACOTTA,
+                        (isSel ? "&#0CBF93&l" : "&#38BDF8&l") + a.getAnchorId(),
+                        aLore, isSel
+                ));
+                actions.put(s, click -> {
+                    if (click == ClickType.SHIFT_LEFT) {
+                        teleportToAnchor(viewer, a);
+                    } else if (click.isRightClick()) {
+                        moveAnchorToPlayer(viewer, a, arcReg, mig);
+                        this.selectedAnchorId = a.getAnchorId();
+                        GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+                    } else {
+                        this.selectedAnchorId = a.getAnchorId();
+                        viewer.playSound(viewer.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.3f);
+                        GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+                    }
+                });
+            }
+
+            if (tabSlotIdx < anchorSlots.length && arcReg != null) {
+                int addSlot = anchorSlots[tabSlotIdx];
+                inventory.setItem(addSlot, GemShopGuiFrame.createHead(
+                        GuiHeadCatalog.ADMIN_EDITOR,
+                        "&#0CBF93&l+ New Stage Anchor",
+                        List.of(" ",
+                                "&7Creates an additional stage anchor",
+                                "&7at your feet for multi-location arcs.",
+                                " ",
+                                "&#0CBF93» Left-Click: Auto-name & Place Here",
+                                "&#FBBF24» Right-Click: Type Custom Key in Chat"),
+                        false
+                ));
+                actions.put(addSlot, click -> {
+                    if (click.isRightClick()) {
+                        promptChat(viewer, character.getId(), null, PromptType.NEW_ANCHOR_KEY,
+                                "Type the stage anchor key suffix in chat (e.g. &#FFFFFFvault_post&#0CBF93), or &#EF4444cancel&#0CBF93.");
+                    } else {
+                        NpcAnchorSpec created = arcReg.createStageAnchor(character, null, viewer.getLocation().clone());
+                        if (created != null) {
+                            if (mig != null) mig.spawnAnchorAllDimensions(created);
+                            this.selectedAnchorId = created.getAnchorId();
+                            DCMessage.sendGeneral(viewer, "Created stage anchor &#FFFFFF" + created.getAnchorId() + " &#0CBF93at your feet!");
+                            viewer.playSound(viewer.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.9f, 1.4f);
+                            GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+                        } else {
+                            DCMessage.sendError(viewer, "Could not create stage anchor at this location.");
+                        }
+                    }
+                });
+            }
+
+            // Row 2 inside Canvas (19..24): Selected Anchor Transform & Behavior Controls
+            // 19: Position & Delete
+            List<String> posLore = new ArrayList<>();
+            posLore.add(" ");
+            if (selected != null) {
+                posLore.add("&7┃ Anchor: &#FFFFFF" + selected.getAnchorId());
+                posLore.add("&7┃ World: &#FFFFFF" + selected.getWorldName());
+                posLore.add("&7┃ XYZ: &#0CBF93" + String.format("%.2f, %.2f, %.2f", selected.getX(), selected.getY(), selected.getZ()));
+                posLore.add("&7┃ Yaw/Pitch: &#FDE047" + String.format("%.1f° / %.1f°", selected.getYaw(), selected.getPitch()));
+                posLore.add(" ");
+                posLore.add("&#0CBF93» Left-Click: Move Anchor to YOUR Position");
+                posLore.add("&#38BDF8» Right-Click: Teleport to Anchor");
+                if (!selected.getAnchorId().endsWith("_default")) {
+                    posLore.add("&#EF4444» Shift+Right: Delete Stage Anchor");
+                }
+            } else {
+                posLore.add("&7No anchor placed yet.");
+                posLore.add(" ");
+                posLore.add("&#0CBF93» Left-Click: Create Primary Anchor Here");
+            }
+            inventory.setItem(19, GemShopGuiFrame.createHead(GuiHeadCatalog.CAT_OVERWORLD, "&#38BDF8&lAnchor Position", posLore, false));
+            actions.put(19, click -> {
+                if (selected == null && arcReg != null) {
+                    Location here = viewer.getLocation().clone();
+                    NpcAnchorSpec primary = new NpcAnchorSpec(
+                            character.getId() + "_default", character.getId(), "default",
+                            character.getDistrict() != null ? character.getDistrict().getId() : "sanctuary",
+                            here.getWorld() != null ? here.getWorld().getName() : "spawn_main",
+                            here.getX(), here.getY(), here.getZ(), here.getYaw(), here.getPitch()
+                    );
+                    primary.setReplicateSpawnDimensions(primary.getWorldName().equalsIgnoreCase("spawn_main"));
+                    persistAnchorAndRespawn(primary, arcReg, mig);
+                    this.selectedAnchorId = primary.getAnchorId();
+                    DCMessage.sendGeneral(viewer, "Placed primary anchor &#FFFFFF" + primary.getAnchorId() + "&#0CBF93!");
+                    GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+                    return;
+                }
+                if (selected == null) return;
+                if (click == ClickType.SHIFT_RIGHT && arcReg != null) {
+                    if (arcReg.deleteExtraAnchor(selected.getAnchorId())) {
+                        if (backend != null) {
+                            backend.removeAnchor(selected.getAnchorId());
+                            backend.removeAnchor(selected.getAnchorId() + "__snow");
+                            backend.removeAnchor(selected.getAnchorId() + "__bw");
+                        }
+                        DCMessage.sendWarning(viewer, "Deleted stage anchor &#FFFFFF" + selected.getAnchorId() + "&#FDE047.");
+                        this.selectedAnchorId = null;
+                        GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+                    } else {
+                        DCMessage.sendError(viewer, "Primary _default anchors cannot be deleted.");
+                    }
+                    return;
+                }
+                if (click.isRightClick()) {
+                    teleportToAnchor(viewer, selected);
+                    return;
+                }
+                moveAnchorToPlayer(viewer, selected, arcReg, mig);
+                GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+            });
+
+            // 20: Rotation / Yaw
+            float curYaw = selected != null ? selected.getYaw() : 0f;
+            inventory.setItem(20, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.PITY_GAUGE,
+                    "&#FBBF24&lRotation: " + String.format("%.1f°", curYaw),
+                    List.of(" ",
+                            "&7Adjusts saved facing yaw on this anchor.",
+                            " ",
+                            "&#0CBF93» Left-Click: +15°",
+                            "&#EF4444» Right-Click: -15°",
+                            "&#38BDF8» Shift+Left: Face YOU",
+                            "&#C084FC» Shift+Right: Copy YOUR Yaw"),
+                    false
+            ));
+            actions.put(20, click -> {
+                if (selected == null) return;
+                float newYaw = selected.getYaw();
+                if (click == ClickType.SHIFT_LEFT) {
+                    Location pLoc = viewer.getLocation();
+                    double dx = pLoc.getX() - selected.getX();
+                    double dz = pLoc.getZ() - selected.getZ();
+                    newYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+                } else if (click == ClickType.SHIFT_RIGHT) {
+                    newYaw = viewer.getLocation().getYaw();
+                } else if (click.isRightClick()) {
+                    newYaw -= 15f;
+                } else {
+                    newYaw += 15f;
+                }
+                while (newYaw > 180f) newYaw -= 360f;
+                while (newYaw <= -180f) newYaw += 360f;
+                selected.setYaw(newYaw);
+                persistAnchorAndRespawn(selected, arcReg, mig);
+                viewer.playSound(viewer.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.35f);
+                GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+            });
+
+            // 21: Scale
+            double curScale = selected != null ? selected.getScale() : 1.0;
+            inventory.setItem(21, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.STAT_THERMAL,
+                    "&#0CBF93&lScale: " + String.format("%.2fx", curScale),
+                    List.of(" ",
+                            "&7Scales the NPC or 3D rig size (0.5x – 2.5x).",
+                            " ",
+                            "&#0CBF93» Left-Click: +0.1x",
+                            "&#EF4444» Right-Click: -0.1x",
+                            "&#FBBF24» Shift+Left: Reset 1.0x"),
+                    false
+            ));
+            actions.put(21, click -> {
+                if (selected == null) return;
+                double nextScale = selected.getScale();
+                if (click == ClickType.SHIFT_LEFT) {
+                    nextScale = 1.0;
+                } else if (click.isRightClick()) {
+                    nextScale = Math.max(0.5, Math.round((nextScale - 0.1) * 100.0) / 100.0);
+                } else {
+                    nextScale = Math.min(2.5, Math.round((nextScale + 0.1) * 100.0) / 100.0);
+                }
+                selected.setScale(nextScale);
+                persistAnchorAndRespawn(selected, arcReg, mig);
+                viewer.playSound(viewer.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.35f);
+                GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+            });
+
+            // 22: Pose
+            String curPose = selected != null ? selected.getPose() : "STANDING";
+            inventory.setItem(22, GemShopGuiFrame.createSimpleItem(
+                    Material.ARMOR_STAND,
+                    "&#38BDF8&lPose: " + curPose,
+                    List.of(" ", "&7Click to cycle entity pose:",
+                            "&8STANDING / SNEAKING / SLEEPING / SWIMMING"),
+                    false
+            ));
+            actions.put(22, click -> {
+                if (selected == null) return;
+                int idx = 0;
+                for (int i = 0; i < POSES.length; i++) {
+                    if (POSES[i].equalsIgnoreCase(selected.getPose())) { idx = i; break; }
+                }
+                selected.setPose(POSES[(idx + 1) % POSES.length]);
+                persistAnchorAndRespawn(selected, arcReg, mig);
+                viewer.playSound(viewer.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.3f);
+                GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+            });
+
+            // 23: Look At Player
+            boolean lookAt = selected == null || selected.isLookAtPlayer();
+            inventory.setItem(23, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.INFO_ORB,
+                    (lookAt ? "&#0CBF93" : "&#EF4444") + "&lLook At Player: " + (lookAt ? "ON" : "OFF"),
+                    List.of(" ", "&7Turns NPC head toward nearby players.", " ", "&#FBBF24» Click to toggle"),
+                    lookAt
+            ));
+            actions.put(23, click -> {
+                if (selected == null) return;
+                selected.setLookAtPlayer(!selected.isLookAtPlayer());
+                persistAnchorAndRespawn(selected, arcReg, mig);
+                GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+            });
+
+            // 24: Spawn Dimension Mirroring
+            boolean repSpawn = selected != null && selected.isReplicateSpawnDimensions();
+            inventory.setItem(24, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.CAT_END,
+                    (repSpawn ? "&#0CBF93" : "&#94A3B8") + "&lMirror Dimensions: " + (repSpawn ? "ON" : "OFF"),
+                    List.of(" ", "&7Automatically mirrors anchor across", "&fspawn_main, spawn_snow & spawn_bw.", " ", "&#FBBF24» Click to toggle"),
+                    repSpawn
+            ));
+            actions.put(24, click -> {
+                if (selected == null) return;
+                selected.setReplicateSpawnDimensions(!selected.isReplicateSpawnDimensions());
+                persistAnchorAndRespawn(selected, arcReg, mig);
+                GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+            });
+
+            // Row 3 inside Canvas (28..33)
+            // 28: Pick 3D Model Shortcut
+            inventory.setItem(28, GemShopGuiFrame.createSimpleItem(
+                    Material.NETHER_STAR,
+                    "&#C084FC&l3D Model Picker",
+                    List.of(" ", "&7Active Model: &#FFFFFF" + (activeModel != null ? activeModel : "None"),
+                            "&7Opens full categorized Scenes & ModelEngine",
+                            "&7blueprint selector for this anchor."),
+                    false
+            ));
+            actions.put(28, click -> {
+                if (engineSelectorGUI != null) {
+                    engineSelectorGUI.openForAnchor(viewer, character.getId(), selected != null ? selected.getAnchorId() : null);
+                }
+            });
+
+            // 29: Idle & Interact Animations
+            String idleAnim = selected != null && selected.getIdleAnimation() != null ? selected.getIdleAnimation() : "idle";
+            String interAnim = selected != null && selected.getInteractAnimation() != null ? selected.getInteractAnimation() : "None";
+            inventory.setItem(29, GemShopGuiFrame.createSimpleItem(
+                    Material.BLAZE_POWDER,
+                    "&#F97316&lAnimations",
+                    List.of(" ", "&7┃ Idle Anim: &#FFFFFF" + idleAnim,
+                            "&7┃ Interact Anim: &#FFFFFF" + interAnim,
+                            " ",
+                            "&#0CBF93» Left-Click: Type Idle Anim in Chat",
+                            "&#FBBF24» Right-Click: Cycle Common Idle Anim",
+                            "&#38BDF8» Shift+Left: Type Interact Anim",
+                            "&#EF4444» Shift+Right: Clear Interact Anim"),
+                    false
+            ));
+            actions.put(29, click -> {
+                if (selected == null) return;
+                if (click == ClickType.SHIFT_RIGHT) {
+                    selected.setInteractAnimation(null);
+                    persistAnchorAndRespawn(selected, arcReg, mig);
+                    GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+                } else if (click == ClickType.SHIFT_LEFT) {
+                    promptChat(viewer, character.getId(), selected.getAnchorId(), PromptType.INTERACT_ANIMATION,
+                            "Type the ModelEngine interact_animation name (or &#EF4444cancel&#0CBF93):");
+                } else if (click.isRightClick()) {
+                    int idx = 0;
+                    for (int i = 0; i < COMMON_ANIMS.length; i++) {
+                        if (COMMON_ANIMS[i].equalsIgnoreCase(selected.getIdleAnimation())) { idx = i; break; }
+                    }
+                    selected.setIdleAnimation(COMMON_ANIMS[(idx + 1) % COMMON_ANIMS.length]);
+                    persistAnchorAndRespawn(selected, arcReg, mig);
+                    GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+                } else {
+                    promptChat(viewer, character.getId(), selected.getAnchorId(), PromptType.IDLE_ANIMATION,
+                            "Type the ModelEngine idle_animation name (e.g. &#FFFFFFidle&#0CBF93), or &#EF4444cancel&#0CBF93:");
+                }
+            });
+
+            // 30: Visibility Rule
+            String visRule = selected != null ? selected.getVisibilityRule() : "";
+            inventory.setItem(30, GemShopGuiFrame.createSimpleItem(
+                    Material.ENDER_EYE,
+                    "&#FDE047&lVisibility Rule",
+                    List.of(" ", "&7Current Rule:",
+                            "  &#FFFFFF" + (visRule.isBlank() ? "Always Visible" : visRule),
+                            " ",
+                            "&7Examples: &#CBD5E1step_done:a1_s2_corvus_briefing",
+                            "&#0CBF93» Left-Click: Set Rule in Chat",
+                            "&#EF4444» Right-Click: Clear (Always Visible)"),
+                    !visRule.isBlank()
+            ));
+            actions.put(30, click -> {
+                if (selected == null) return;
+                if (click.isRightClick()) {
+                    selected.setVisibilityRule("");
+                    persistAnchorAndRespawn(selected, arcReg, mig);
+                    GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+                } else {
+                    promptChat(viewer, character.getId(), selected.getAnchorId(), PromptType.VISIBILITY_RULE,
+                            "Type visibility rule (e.g. &#FFFFFFstep_done:a1_s2_corvus_briefing&#0CBF93), &#FFFFFFclear&#0CBF93, or &#EF4444cancel&#0CBF93:");
+                }
+            });
+
+            // 31: Bound District Warp
+            String zoneId = character.getBoundWarpAlias() != null ? character.getBoundWarpAlias()
+                    : (character.getZoneId() != null ? character.getZoneId() : "sanctuary");
+            NpcZone zone = zoneManager.getZone(zoneId);
+            inventory.setItem(31, GemShopGuiFrame.createSimpleItem(
+                    Material.COMPASS,
+                    "&#38BDF8&lBound District Warp",
+                    List.of(" ", "&7┃ Assigned Zone: &#FFFFFF" + (zone != null ? zone.getDisplayName() : zoneId),
+                            "&7┃ Shortcut: &#FBBF24/warp " + (zone != null ? zone.getId() : zoneId),
+                            " ",
+                            "&#0CBF93» Left-Click: Select Warp in Menu",
+                            "&#38BDF8» Right-Click: Fast Travel to Warp"),
+                    false
+            ));
+            actions.put(31, click -> {
+                if (click.isRightClick()) {
+                    viewer.closeInventory();
+                    zoneManager.warpPlayer(viewer, zone != null ? zone.getId() : zoneId);
+                } else if (warpMenuGUI != null) {
+                    warpMenuGUI.openForBinding(viewer, character.getId(), null);
+                }
+            });
+
+            // 32: Sync Engine/Scale/Model Across All Character Anchors
+            inventory.setItem(32, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.HUB_CUBE,
+                    "&#0CBF93&lSync Character Anchors",
+                    List.of(" ", "&7┃ Left-Click: Respawn all " + anchors.size() + " anchors now",
+                            "&7┃ Shift+Left: Copy Engine/Model/Scale/Anim",
+                            "  &7from selected anchor to ALL anchors"),
+                    false
+            ));
+            actions.put(32, click -> {
+                if (click == ClickType.SHIFT_LEFT && selected != null && arcReg != null) {
+                    for (NpcAnchorSpec other : anchors) {
+                        other.setEngineMode(selected.getEngineMode());
+                        other.setModelId(selected.getModelId());
+                        other.setIdleAnimation(selected.getIdleAnimation());
+                        other.setInteractAnimation(selected.getInteractAnimation());
+                        other.setScale(selected.getScale());
+                        other.setLookAtPlayer(selected.isLookAtPlayer());
+                        arcReg.saveAnchorLocation(other);
+                    }
+                    character.setEngineType(selected.getEngineMode().isModelEngine() ? "MODEL_ENGINE" : "PLAYER");
+                    character.setModelId(selected.getModelId());
+                    arcReg.saveCharacterMeta(character);
+                }
+                int count = respawnAllCharacterAnchors(character, arcReg, mig);
+                DCMessage.sendGeneral(viewer, "Respawned &#FFFFFF" + count + " &#0CBF93PhoenixNPC projection(s).");
+                GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+            });
+
+            // Right Sidebar (17, 26, 35, 44)
+            inventory.setItem(17, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.CAT_LOWERCITY,
+                    "&#0CBF93Place Primary Here",
+                    List.of(" ", "&7Places or moves " + character.getId() + "_default", "&7to your current coordinates."),
+                    false
+            ));
+            actions.put(17, click -> {
+                NpcAnchorSpec def = character.getAnchor("default");
+                if (def == null && !anchors.isEmpty()) def = anchors.get(0);
+                if (def != null) {
+                    moveAnchorToPlayer(viewer, def, arcReg, mig);
+                    this.selectedAnchorId = def.getAnchorId();
+                } else if (arcReg != null) {
+                    Location here = viewer.getLocation().clone();
+                    NpcAnchorSpec primary = new NpcAnchorSpec(
+                            character.getId() + "_default", character.getId(), "default",
+                            character.getDistrict() != null ? character.getDistrict().getId() : "sanctuary",
+                            here.getWorld() != null ? here.getWorld().getName() : "spawn_main",
+                            here.getX(), here.getY(), here.getZ(), here.getYaw(), here.getPitch()
+                    );
+                    persistAnchorAndRespawn(primary, arcReg, mig);
+                    this.selectedAnchorId = primary.getAnchorId();
+                }
+                GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+            });
+
+            inventory.setItem(26, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.PITY_ALL_TRACKS,
+                    "&#C084FCCycle Engine Mode",
+                    List.of(" ", "&7Cycles selected anchor between", "&fPLAYER / MODEL_ENGINE_DYNAMIC / BAKED"),
+                    false
+            ));
+            actions.put(26, click -> {
+                if (selected == null) return;
+                NpcEngineMode[] vals = NpcEngineMode.values();
+                NpcEngineMode next = vals[(selected.getEngineMode().ordinal() + 1) % vals.length];
+                selected.setEngineMode(next);
+                character.setEngineType(next.isModelEngine() ? "MODEL_ENGINE" : "PLAYER");
+                persistAnchorAndRespawn(selected, arcReg, mig);
+                GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+            });
+
+            inventory.setItem(35, GemShopGuiFrame.createSimpleItem(
+                    Material.WRITABLE_BOOK,
+                    "&#FBBF24Edit Story Steps",
+                    List.of(" ", "&7Opens Storyline Steps & Rewards", "&7for " + character.getShortName() + " (" + steps.size() + " steps)."),
+                    false
+            ));
+            actions.put(35, click -> {
+                if (stageEditorGUI != null) stageEditorGUI.open(viewer, character.getId());
+            });
+
+            inventory.setItem(44, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.FILTER_SORT,
+                    "&#38BDF8Reload Cast & Arcs",
+                    List.of(" ", "&7Hot-reloads cast/*.yml, anchors.yml,", "&7arcs/*.yml and refreshes this NPC."),
+                    false
+            ));
+            actions.put(44, click -> {
+                if (arcReg != null) arcReg.reload();
+                dc.dcessentials.modules.items.util.FontImageUtil.clearCache();
+                respawnAllCharacterAnchors(character, arcReg, mig);
+                DCMessage.sendGeneral(viewer, "Reloaded modular NPC YAML definitions.");
+                GemShopGuiFrame.refreshInPlace(viewer, this, this::render);
+            });
+
+            // Bottom Rail Controls
+            inventory.setItem(46, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.PREV_PAGE,
+                    "&#38BDF8◀ Back to NPC Studio",
+                    List.of(" ", "&7Returns to the District Placement Studio."),
+                    false
+            ));
+            actions.put(46, click -> {
+                var studio = plugin != null ? plugin.getNpcPlacementStudioGUI() : null;
+                if (studio != null) {
+                    studio.openDistrictForCharacter(viewer, character.getId());
+                } else {
+                    viewer.closeInventory();
+                }
+            });
+
+            inventory.setItem(52, GemShopGuiFrame.createSimpleItem(Material.BARRIER, "&#EF4444✖ Close Editor", List.of(), false));
+            actions.put(52, click -> viewer.closeInventory());
+        }
+
+        private NpcAnchorSpec resolveSelectedAnchor(List<NpcAnchorSpec> anchors) {
+            if (anchors.isEmpty()) return null;
+            if (selectedAnchorId != null) {
+                for (NpcAnchorSpec a : anchors) {
+                    if (a.getAnchorId().equalsIgnoreCase(selectedAnchorId)) return a;
+                }
+            }
+            selectedAnchorId = anchors.get(0).getAnchorId();
+            return anchors.get(0);
+        }
+    }
+
+    private void moveAnchorToPlayer(Player viewer, NpcAnchorSpec spec, StoryArcRegistry arcReg, CitizensMigrationService mig) {
+        Location here = viewer.getLocation().clone();
+        spec.setWorldName(here.getWorld() != null ? here.getWorld().getName() : spec.getWorldName());
+        spec.setX(here.getX());
+        spec.setY(here.getY());
+        spec.setZ(here.getZ());
+        spec.setYaw(here.getYaw());
+        spec.setPitch(here.getPitch());
+        persistAnchorAndRespawn(spec, arcReg, mig);
+        viewer.playSound(viewer.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.9f, 1.35f);
+        DCMessage.sendGeneral(viewer, "Moved &#FFFFFF" + spec.getAnchorId() + " &#0CBF93to ("
+                + here.getBlockX() + ", " + here.getBlockY() + ", " + here.getBlockZ()
+                + ", yaw " + String.format("%.1f°", here.getYaw()) + ").");
+    }
+
+    private void persistAnchorAndRespawn(NpcAnchorSpec spec, StoryArcRegistry arcReg, CitizensMigrationService mig) {
+        if (arcReg != null) {
+            arcReg.saveAnchorLocation(spec);
+        }
+        if (mig != null) {
+            mig.spawnAnchorAllDimensions(spec);
+        }
+        var backend = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getPhoenixNpcBackend() : null;
+        if (backend != null) {
+            for (Player online : Bukkit.getOnlinePlayers()) {
+                backend.syncPlayerView(online);
+            }
+        }
+    }
+
+    private int respawnAllCharacterAnchors(NpcCharacter ch, StoryArcRegistry arcReg, CitizensMigrationService mig) {
+        if (ch == null || arcReg == null || mig == null) return 0;
+        int n = 0;
+        for (NpcAnchorSpec spec : arcReg.getAnchorsForCharacter(ch.getId())) {
+            if (mig.spawnAnchorAllDimensions(spec)) n++;
+        }
+        var backend = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getPhoenixNpcBackend() : null;
+        if (backend != null) {
+            for (Player online : Bukkit.getOnlinePlayers()) {
+                backend.syncPlayerView(online);
+            }
+        }
+        return n;
+    }
+
+    private void teleportToAnchor(Player viewer, NpcAnchorSpec spec) {
+        viewer.closeInventory();
+        Location loc = spec != null ? spec.toLocation() : null;
+        if (loc != null && loc.getWorld() != null) {
+            viewer.teleport(loc);
+            DCMessage.sendWarp(viewer, "Teleported to &#FFFFFF" + spec.getAnchorId() + "&#BAE6FD.");
+        } else {
+            DCMessage.sendError(viewer, "Anchor has no loaded world location.");
+        }
+    }
+
+    private void printStepsDossier(Player player, NpcCharacter ch, List<StoryStep> steps) {
+        player.closeInventory();
+        player.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
+        DCMessage.sendInfo(player, "Storyline Steps for &#FFFFFF" + ch.getFullName() + " &#BAE6FD(" + steps.size() + "):");
+        for (StoryStep st : steps) {
+            player.sendMessage(ColorUtil.colorize("  &#FBBF24" + st.getStepId() + " &8[&#FFFFFF" + st.getTitle() + "&8]"
+                    + " &7@ &#38BDF8" + st.getNpcAnchorId() + " &8-> &#C084FC" + st.getPostAction().name()));
+            if (!st.getObjective().isBlank()) {
+                player.sendMessage(ColorUtil.colorize("    &7Obj: &#CBD5E1" + st.getObjective()));
+            }
+        }
+        player.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
+        player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.9f, 1.2f);
+    }
+
+    private void promptChat(Player player, String charId, String anchorId, PromptType type, String promptMsg) {
+        player.closeInventory();
+        chatPrompts.put(player.getUniqueId(), new ChatPrompt(charId, anchorId, type));
+        DCMessage.sendGeneral(player, promptMsg);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void onInventoryClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player)) return;
-        Player player = (Player) event.getWhoClicked();
-
-        String title = event.getView().getTitle();
-        if (!title.startsWith("§8[NPC Editor]")) return;
-
+        if (!(event.getInventory().getHolder() instanceof EditorHolder holder)) return;
         event.setCancelled(true);
-        int slot = event.getRawSlot();
-        if (slot < 0 || slot >= 54) return;
-
-        String charId = viewingCharId.get(player.getUniqueId());
-        if (charId == null) return;
-        NpcCharacter c = registry.getCharacter(charId);
-        if (c == null) return;
-
-        // Slot 11: Open NPC Engine Selector
-        if (slot == 11) {
-            if (engineSelectorGUI != null) {
-                engineSelectorGUI.open(player, charId);
-            } else {
-                player.sendMessage(DragoncoteColor.PREFIX_ERROR + "Engine selector is not initialized.");
-            }
-            return;
-        }
-
-        // Slot 19: Open Chapter Stages Editor OR Print Dialogue
-        if (slot == 19) {
-            if (event.isRightClick()) {
-                player.closeInventory();
-                player.sendMessage("§8==================================================");
-                player.sendMessage(DragoncoteColor.PREFIX_INFO + "DIALOGUE DOSSIER: " + c.getFullName());
-                for (Map.Entry<Integer, NpcStage> e : c.getStages().entrySet()) {
-                    player.sendMessage("§e[Chapter " + e.getKey() + "] §f" + e.getValue().getTitle());
-                    player.sendMessage("§7Dialogue: §f\"" + e.getValue().getDialogueLine() + "\"");
-                    player.sendMessage("§7Completion: §a\"" + e.getValue().getCompletionLine() + "\"");
-                }
-                player.sendMessage("§6Ambient Quotes:");
-                for (String amb : c.getAmbientLines()) {
-                    player.sendMessage("§7- §o\"" + amb + "\"");
-                }
-                player.sendMessage("§8==================================================");
-                player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 1.0f, 1.2f);
-            } else {
-                if (stageEditorGUI != null) {
-                    stageEditorGUI.open(player, charId);
-                }
-            }
-            return;
-        }
-
-        // Slot 21: Recalibrate Anchor to player's current location
-        if (slot == 21) {
-            Location newLoc = player.getLocation();
-            canonManager.setLiveLocation(c.getId(), newLoc);
-
-            // Re-anchor active NPC instances
-            if (c.getSector() == 1) {
-                for (String wName : canonManager.getActiveSpawnWorlds()) {
-                    NPC npc = zoneManager.findCitizensNpc(c.getId(), wName);
-                    if (npc != null && npc.isSpawned()) {
-                        Location dest = new Location(Bukkit.getWorld(wName), newLoc.getX(), newLoc.getY(), newLoc.getZ(), newLoc.getYaw(), 0.0f);
-                        npc.teleport(dest, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-                        canonManager.configureNpcOverhead(npc, c, wName);
-                    }
-                }
-            } else {
-                NPC npc = zoneManager.findCitizensNpc(c.getId(), newLoc.getWorld().getName());
-                if (npc != null && npc.isSpawned()) {
-                    npc.teleport(newLoc, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-                    canonManager.configureNpcOverhead(npc, c, newLoc.getWorld().getName());
-                }
-            }
-
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "citizens save");
-            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
-            player.sendMessage(DragoncoteColor.PREFIX_GENERAL + "Recalibrated live anchor for §f" + c.getShortName() + " §7to your coordinates!");
-            open(player, charId);
-            return;
-        }
-
-        // Slot 23: Skin Configuration, .bbmodel Baker & Reload
-        if (slot == 23) {
-            if (event.isRightClick()) {
-                NPC npc = zoneManager.findCitizensNpc(c.getId(), player.getWorld().getName());
-                if (npc != null && npc.isSpawned()) {
-                    DCCosmetics.getInstance().getSkinProcessor().applyProfileSkin(
-                            npc, player.getWorld().getName(), c.getId(), c.getSkin(), c.getBehaviorProfile().getSkinRevision());
-                    canonManager.applyProfileEngine(npc, c.getBehaviorProfile(), c.getId(), c.getSkin(), c.getSkin());
-                    player.playSound(player.getLocation(), Sound.ITEM_ARMOR_EQUIP_LEATHER, 1.0f, 1.4f);
-                    player.sendMessage(DragoncoteColor.PREFIX_INFO + "Refreshed skin for §f" + c.getShortName() + "§7 in §b" + player.getWorld().getName());
-                }
-            } else if (skinBakeGUI != null) {
-                skinBakeGUI.openChar(player, charId);
-            } else {
-                player.closeInventory();
-                player.sendMessage("§8==================================================");
-                player.sendMessage(DragoncoteColor.PREFIX_INFO + "SKIN CONFIGURATION FOR: §f" + c.getShortName());
-                player.sendMessage("§e• Set from URL: §f/dcnpc skin " + charId + " <url>");
-                player.sendMessage("§e• Set from Player Name: §f/dcnpc skin " + charId + " <player>");
-                player.sendMessage("§e• Apply Local File: §f/dcnpc skin " + charId + " file");
-                player.sendMessage("§7Folder: §eplugins/DCEssentials/npcs/" + charId + "/default.png");
-                player.sendMessage("§8==================================================");
-                player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 1.0f, 1.2f);
-            }
-            return;
-        }
-
-        // Slot 25: Rotation Control
-        if (slot == 25) {
-            NPC npc = zoneManager.findCitizensNpc(c.getId(), player.getWorld().getName());
-            if (npc != null && npc.isSpawned() && npc.getEntity() != null) {
-                Location loc = npc.getEntity().getLocation();
-                float newYaw;
-                if (event.isShiftClick()) {
-                    // Face player
-                    Location pLoc = player.getLocation();
-                    double dx = pLoc.getX() - loc.getX();
-                    double dz = pLoc.getZ() - loc.getZ();
-                    newYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-                } else if (event.isRightClick()) {
-                    newYaw = loc.getYaw() - 15.0f;
-                } else {
-                    newYaw = loc.getYaw() + 15.0f;
-                }
-                loc.setYaw(newYaw);
-                npc.teleport(loc, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-                canonManager.setLiveLocation(c.getId(), loc);
-                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "citizens save");
-                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.4f);
-                open(player, charId);
-            }
-            return;
-        }
-
-        // Slot 29: Toggle Completion Behavior
-        if (slot == 29) {
-            String current = c.getCompletionBehavior();
-            String next;
-            if ("STAY_IN_WORLD".equalsIgnoreCase(current)) next = "WALK_PATROL_PATH";
-            else if ("WALK_PATROL_PATH".equalsIgnoreCase(current)) next = "POOF_DESPAWN";
-            else next = "STAY_IN_WORLD";
-            c.setCompletionBehavior(next);
-            registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-            player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 1.0f, 1.5f);
-            player.sendMessage(DragoncoteColor.PREFIX_INFO + "Updated completion behavior for §f" + c.getShortName() + " §7to: §e" + next);
-            open(player, charId);
-            return;
-        }
-
-        // Slot 31: Rewards Editor
-        if (slot == 31) {
-            if (event.isRightClick()) {
-                player.closeInventory();
-                DCMessage.sendQuest(player, "Set cash reward: /dcnpc setreward " + charId + " 1 <amount>");
-                DCMessage.sendQuest(player, "Set command: /dcnpc setcmd " + charId + " 1 <command>");
-                DCMessage.sendQuest(player, "Set item name: /dcnpc setitem " + charId + " 1 <item_name>");
-            } else {
-                if (stageEditorGUI != null) {
-                    stageEditorGUI.open(player, charId);
-                }
-            }
-            return;
-        }
-
-        // Slot 33: Bind Warp Zone (Left) or Test Warp (Right)
-        if (slot == 33) {
-            if (event.isRightClick()) {
-                player.closeInventory();
-                String zoneId = c.getBoundWarpAlias() != null ? c.getBoundWarpAlias() : (c.getZoneId() != null ? c.getZoneId() : "command");
-                zoneManager.warpPlayer(player, zoneId);
-            } else {
-                if (warpMenuGUI != null) {
-                    warpMenuGUI.openForBinding(player, charId, null);
-                } else {
-                    player.sendMessage(DragoncoteColor.PREFIX_ERROR + "Warp menu is not initialized.");
-                }
-            }
-            return;
-        }
-
-        // Slot 45: Back to District Sub-Menu
-        if (slot == 45) {
-            if (trackerGUI != null) {
-                trackerGUI.openDistrictSubMenu(player, c.getZoneId() != null ? c.getZoneId() : "command");
-            } else {
-                player.closeInventory();
-            }
-            return;
-        }
-
-        // Slot 49: Close
-        if (slot == 49) {
-            player.closeInventory();
-            player.playSound(player.getLocation(), Sound.BLOCK_CHEST_CLOSE, 0.8f, 1.0f);
+        if (event.getRawSlot() < 0 || event.getRawSlot() >= 54) return;
+        Consumer<ClickType> action = holder.actions.get(event.getRawSlot());
+        if (action != null) {
+            action.accept(event.getClick());
         }
     }
 
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onChatPrompt(AsyncPlayerChatEvent event) {
+        Player player = event.getPlayer();
+        ChatPrompt prompt = chatPrompts.remove(player.getUniqueId());
+        if (prompt == null) return;
+        event.setCancelled(true);
+        String msg = event.getMessage().trim();
+        DCCosmetics plugin = DCCosmetics.getInstance();
+        if (plugin == null) return;
+
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (msg.equalsIgnoreCase("cancel") || msg.isEmpty()) {
+                DCMessage.sendWarning(player, "Edit cancelled.");
+                open(player, prompt.charId(), prompt.anchorId());
+                return;
+            }
+            StoryArcRegistry arcReg = plugin.getStoryArcRegistry();
+            CitizensMigrationService mig = plugin.getCitizensMigrationService();
+            NpcCharacter ch = resolveCharacter(prompt.charId());
+            if (arcReg == null || ch == null) return;
+
+            if (prompt.type() == PromptType.NEW_ANCHOR_KEY) {
+                NpcAnchorSpec created = arcReg.createStageAnchor(ch, msg, player.getLocation().clone());
+                if (created != null) {
+                    if (mig != null) mig.spawnAnchorAllDimensions(created);
+                    DCMessage.sendGeneral(player, "Created stage anchor &#FFFFFF" + created.getAnchorId() + "&#0CBF93!");
+                    open(player, prompt.charId(), created.getAnchorId());
+                } else {
+                    DCMessage.sendError(player, "Invalid or duplicate anchor key: &#FFFFFF" + msg);
+                    open(player, prompt.charId(), prompt.anchorId());
+                }
+                return;
+            }
+
+            NpcAnchorSpec spec = prompt.anchorId() != null ? arcReg.getAnchor(prompt.anchorId()) : null;
+            if (spec == null) {
+                open(player, prompt.charId(), prompt.anchorId());
+                return;
+            }
+
+            switch (prompt.type()) {
+                case VISIBILITY_RULE -> {
+                    spec.setVisibilityRule(msg.equalsIgnoreCase("clear") || msg.equalsIgnoreCase("none") ? "" : msg);
+                    DCMessage.sendGeneral(player, "Updated visibility_rule for &#FFFFFF" + spec.getAnchorId() + "&#0CBF93.");
+                }
+                case IDLE_ANIMATION -> {
+                    spec.setIdleAnimation(msg);
+                    DCMessage.sendGeneral(player, "Set idle_animation -> &#FFFFFF" + msg);
+                }
+                case INTERACT_ANIMATION -> {
+                    spec.setInteractAnimation(msg.equalsIgnoreCase("clear") || msg.equalsIgnoreCase("none") ? null : msg);
+                    DCMessage.sendGeneral(player, "Updated interact_animation -> &#FFFFFF" + msg);
+                }
+                default -> {}
+            }
+            persistAnchorAndRespawn(spec, arcReg, mig);
+            open(player, prompt.charId(), spec.getAnchorId());
+        });
+    }
+
     @EventHandler
-    public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
-        viewingCharId.remove(event.getPlayer().getUniqueId());
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        chatPrompts.remove(event.getPlayer().getUniqueId());
     }
 }

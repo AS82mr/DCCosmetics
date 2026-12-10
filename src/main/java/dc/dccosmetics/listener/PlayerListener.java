@@ -37,6 +37,9 @@ public class PlayerListener implements Listener {
         if (DCCosmetics.getInstance().getGlowManager() != null) {
             DCCosmetics.getInstance().getGlowManager().loadPlayer(event.getPlayer());
         }
+        if (DCCosmetics.getInstance().getWardrobeManager() != null) {
+            DCCosmetics.getInstance().getWardrobeManager().syncWorldUiPermissionsOnJoin(event.getPlayer());
+        }
     }
 
     @EventHandler
@@ -46,6 +49,9 @@ public class PlayerListener implements Listener {
         DCCosmetics.getInstance().getWaypointManager().clearWaypoint(event.getPlayer());
         if (DCCosmetics.getInstance().getGlowManager() != null) {
             DCCosmetics.getInstance().getGlowManager().unloadPlayer(event.getPlayer());
+        }
+        if (DCCosmetics.getInstance().getWardrobeManager() != null) {
+            DCCosmetics.getInstance().getWardrobeManager().cleanupPlayerPermissions(event.getPlayer());
         }
 
         // Cleanup the tracking map to prevent memory leaks

@@ -147,6 +147,11 @@ public class KeystoneItemListener implements Listener {
             }
         }
 
+        if (accepted > 0 && DCCosmetics.getInstance().getStoryDialogueRouter() != null) {
+            DCCosmetics.getInstance().getStoryDialogueRouter().recordObjectiveProgress(
+                    player, dc.dcessentials.modules.npc.model.StageActionType.CHARGE_KEYSTONE, "tesseract_cube", accepted);
+        }
+
         if (accepted > 0 && profile.getHeat() > 0 && profile.getTotalMicro() > 0) {
             profile.setHeat(0, teleMgr.getOverloadClearBelow());
             profile.setOverloaded(false);

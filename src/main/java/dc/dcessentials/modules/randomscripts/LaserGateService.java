@@ -1159,6 +1159,11 @@ public class LaserGateService implements Listener, CommandExecutor, TabCompleter
         gate.empRestoreAtMs = now + (gate.empDurationSeconds * 1000L);
         despawnGateVisuals(gate);
 
+        if (breacher != null && DCCosmetics.getInstance() != null && DCCosmetics.getInstance().getStoryDialogueRouter() != null) {
+            DCCosmetics.getInstance().getStoryDialogueRouter().recordObjectiveProgress(
+                    breacher, dc.dcessentials.modules.npc.model.StageActionType.FIRE_EMP, gate.id, 1);
+        }
+
         World w = Bukkit.getWorld(gate.worldName);
         Location mid = gate.midpoint();
         if (w != null && mid != null) {

@@ -65,7 +65,10 @@ public class CasinoStaffService implements Listener {
     public enum StaffCategory {
         TABLE("Table Staff", "&#0CBF93"),
         VIP_TABLE("VIP Table Staff", "&#FACC15"),
-        STANDING("Standing Staff", "&#38BDF8");
+        STANDING("Standing Staff", "&#38BDF8"),
+        BARMAN("Bartender", "&#EC4899"),
+        BOUNCER("Bouncer", "&#EF4444"),
+        DJ("Club DJ", "&#C084FC");
 
         private final String label;
         private final String hex;
@@ -82,19 +85,37 @@ public class CasinoStaffService implements Listener {
             return this == TABLE || this == VIP_TABLE;
         }
 
+        public boolean isBarRole() {
+            return this == BARMAN;
+        }
+
+        public boolean isBouncerRole() {
+            return this == BOUNCER;
+        }
+
+        public boolean isDjRole() {
+            return this == DJ;
+        }
+
         public StaffCategory toggle() {
             return switch (this) {
                 case TABLE -> VIP_TABLE;
                 case VIP_TABLE -> STANDING;
-                case STANDING -> TABLE;
+                case STANDING -> BARMAN;
+                case BARMAN -> BOUNCER;
+                case BOUNCER -> DJ;
+                case DJ -> TABLE;
             };
         }
 
         public static StaffCategory fromString(@Nullable String raw) {
             if (raw == null) return TABLE;
             String n = raw.trim().toUpperCase(Locale.ROOT).replace("-", "_");
+            if (n.contains("BOUNC") || n.contains("SECUR") || n.contains("GUARD")) return BOUNCER;
+            if (n.equals("DJ") || n.contains("DISC") || n.contains("MIXER")) return DJ;
+            if (n.contains("BAR") || n.contains("HOSTESS") || n.contains("DRINK")) return BARMAN;
             if (n.contains("VIP")) return VIP_TABLE;
-            if (n.startsWith("STAND") || n.startsWith("GREET") || n.startsWith("NORMAL") || n.startsWith("ENTRANCE")) {
+            if (n.startsWith("STAND") || n.startsWith("GREET") || n.startsWith("NORMAL") || n.startsWith("ENTRANCE") || n.startsWith("RECEPT")) {
                 return STANDING;
             }
             return TABLE;
@@ -108,6 +129,8 @@ public class CasinoStaffService implements Listener {
         StaffCategory category;
         String skinId;
         long nextNpcBubbleAtMs = 0L;
+        long nextAmbientShakeAtMs = 0L;
+        long shakerResetAtMs = 0L;
 
         StaffNpcRecord(int npcId, StaffCategory category, String skinId) {
             this.npcId = npcId;
@@ -117,12 +140,12 @@ public class CasinoStaffService implements Listener {
     }
 
     private static final class ActiveBubble {
-        final TextDisplay display;
+        final dc.dcessentials.modules.npc.backend.SpeechBubbleRenderer.WorldLayeredBubble bubble;
         final int npcId;
         final long expiresAtMs;
 
-        ActiveBubble(TextDisplay display, int npcId, long expiresAtMs) {
-            this.display = display;
+        ActiveBubble(dc.dcessentials.modules.npc.backend.SpeechBubbleRenderer.WorldLayeredBubble bubble, int npcId, long expiresAtMs) {
+            this.bubble = bubble;
             this.npcId = npcId;
             this.expiresAtMs = expiresAtMs;
         }
@@ -133,7 +156,85 @@ public class CasinoStaffService implements Listener {
     public static final String TAG_STAFF_BUBBLE = "dce_casino_staff_bubble";
 
     private static final String HOLO_LINE_TOP = "&6&lCasino Staff";
+    private static final String HOLO_LINE_BAR_CLUB = "&d&lClub Bartender";
+    private static final String HOLO_LINE_BAR_CASINO = "&6&lCasino Bartender";
+    private static final String HOLO_LINE_BOUNCER_TOP = "&4&lSecurity";
+    private static final String HOLO_LINE_BOUNCER_BOT = "&7Keep It Peaceful";
+    private static final String HOLO_LINE_DJ_TOP = "&d&lClub DJ";
+    private static final String HOLO_LINE_DJ_BOT = "&e✦ Mixing Live ✦";
     private static final String HOLO_LINE_BOTTOM = "&eClick to Interact!";
+
+    private static final StaffSkin SKIN_DJ_VEX = new StaffSkin(
+            "dj_vex",
+            "DJ Vex",
+            "ewogICJ0aW1lc3RhbXAiIDogMTc5MzExMDAxODIyOSwKICAicHJvZmlsZUlkIiA6ICIwMzFmMzIyYjM1YzE0ZWExYmNmMmY5ZmVjNWZjYmEzYSIsCiAgInByb2ZpbGVOYW1lIiA6ICJTaXJNYXlvckN1cnJ5IiwKICAic2lnbmF0dXJlUmVxdWlyZWQiIDogdHJ1ZSwKICAidGV4dHVyZXMiIDogewogICAgIlNLSU4iIDogewogICAgICAidXJsIiA6ICJodHRwOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlL2Q5ZTFhNmFkOTlhNmFmN2Y1OTY4ZDM5MDcxNTczZWExZDkxZGMxYTM4MzMwODc5YTMxYjhlNzRkNDJkYTkyZWQiCiAgICB9CiAgfQp9",
+            "HkQQ8Dc7gaIkjlRkvjQJtdqU7hn7v0tostUMBYEadu6KtKiMMpsPdCBw0HfDeCV7yJAYwNAE41uy5W2AH6reHqWwV4l3H6dGsCNzO+g7K98CpyIxKnic6kMRWKgML/FQPH1ZKLNhl4SWWqtvJGHOUKA8uY/dlTjfnSLdF+1+p6tuNdjnDGohhn6g97sAjDsDxPqKbxwlseGC4aOrfASHlzPkgNVe1nsjn88hZFn4X+vMoGXUWQan+sp3oISdVOt4J59cS/SIPcKsRR08WF4Sy/0MOAJBp3imT4Yz7MLONL0QpsRYr0uF1VtDTWDFnQX5JPMseyaCeAPygcvr7SPy3fNuExaQC5dB17o0gC4IE1wPIxy6PjmG930y237IQzh1VX1umWheUy6fzmAwnS9+a2Slo1Bk1iyBG1eO7xpsbbQSfbs1Vl5XBOinjVEynut95lbS5NFzB/ix9c5k733/0HlqTvEpBQy9q196UIbimWZVhjQK1nCv3lllBmoV7S+7dsaEkq++b3QTFLBgaHHvLpR1btlvn6kgEvxKYmB62sBjmB3+aUWU8kIg9qmbSKBXz3etLw6MJIUtu4Q5DauCTE4ShgjY1bKaZ95fd/hsxhPL4cYh+XYazhPI3mru+9YG+h5UEyWJtLszuh97HAiqxzXO+JtP/HD6xi/QhPUqtb4="
+    );
+
+    private static final List<String> BOUNCER_WARNINGS = List.of(
+            "&#FCA5A5Keep it civil inside, pal. I'm watching the floor.",
+            "&#E2E8F0Hands to yourself tonight and we won't have a problem.",
+            "&#FDE047No sneaking behind booths or harassing guests on my shift.",
+            "&#FCA5A5Dress code's cool, attitude stays outside. Enjoy the night.",
+            "&#BAE6FDEyes across every table tonight — have fun, stay smart."
+    );
+
+    private static final List<String> DJ_HYPE_CALLOUTS = List.of(
+            "&#EC4899LOWERCITY!! HANDS IN THE AIR FOR THIS NEXT DROP!!",
+            "&#FACC15SHOUTOUT TO EVERY HIGH ROLLER AT THE BAR RIGHT NOW!!",
+            "&#38BDF8BASS CHECK IN 3... 2... LET THE FLOOR SHAKE!!",
+            "&#FBCFE8DON'T STOP MOVING — WE GO UNTIL SUNRISE!!",
+            "&#C084FCCAPS OFF, DRINKS UP — WHO'S OWNED THIS DANCE FLOOR TONIGHT?!"
+    );
+
+    private static final List<StaffSkin> FEMALE_BAR_SKINS = List.of(
+            new StaffSkin(
+                    "bar_hostess_girl",
+                    "Formal Hostess",
+                    "ewogICJ0aW1lc3RhbXAiIDogMTY0MTIzNjQ5MTIzNSwKICAicHJvZmlsZUlkIiA6ICIzZmM3ZmRmOTM5NjM0YzQxOTExOTliYTNmN2NjM2ZlZCIsCiAgInByb2ZpbGVOYW1lIiA6ICJZZWxlaGEiLAogICJzaWduYXR1cmVSZXF1aXJlZCIgOiB0cnVlLAogICJ0ZXh0dXJlcyIgOiB7CiAgICAiU0tJTiIgOiB7CiAgICAgICJ1cmwiIDogImh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvZjA2NTM0NjlhZjQ5NGY2MTFkNDBlZjM0NWU1ZGIyZmE5NDgyMmFjMThlYzVmZDYwMGFhYTcxZDY4MmVhMDUyOCIsCiAgICAgICJtZXRhZGF0YSIgOiB7CiAgICAgICAgIm1vZGVsIiA6ICJzbGltIgogICAgICB9CiAgICB9CiAgfQp9",
+                    "tRFRCFQUOco+mX1+C23gzfZ+vL8S9Lsux5wL9P3hKt6yxxbGMQeBwIkftkJQs2Yp75G2u1WqL0A1CszE7A4Ek2dNSNh8eZkygSAFh6TAT0Qza2AC53Eorg0vGR417X560TcUVgiZ1miev3rHDeKjvPBoEoBIYGf1fPT5jEGf/UfOUzIEuR9LQq7e+GGkiUG7RZKGb28gWf1b5NjYhayGc9hf7ffB2yQ4mHIVG+t5xkDOAT6tiiqraS3S+cCQ8uYq1oXu29fZDqEGuoqO2+4qnxPyRXGJ4GBaTgljBIRlMagE2WLezRFqbWVfTIBzuUz0jCQ4MhIpH3+az3pVB7CS66nX3CjPLn6Q5yFOS+2o9Z78TKHt39w599Hrr1mNZZ6omz1yActdZoe3sOrVSM8yiMAONqfgHXUaDYoIgCMD+AI2Kr4kx3SDtOhXaBgHMqA/at9u+O6xSBco7EcmaNyY1VjPUIDVer9OfW/Ix8Mc9evjZSIraNPZT/MvHsaihjmhk8yinEgqEl7DxjjSfxmWEANA0SGUpNWqobrLquIcK5tjSviIXfWN17cCc4F27ELvQyqaONmvPojYbg+rzygTj7Q1s6yXtD6NwAOHb/TGXbxKBgB0Auvx48yh9+Lteq83byfQJXhaE2lRF8G3VCQj2A7izt6E+Q+HgvnIpiquwq4="
+            ),
+            new StaffSkin(
+                    "bar_aria",
+                    "Aria Bartender",
+                    "ewogICJ0aW1lc3RhbXAiIDogMTc1NjEwMDM0NDg2NCwKICAicHJvZmlsZUlkIiA6ICI0NDAzZGM1NDc1YmM0YjE1YTU0OGNmZGE2YjBlYjdkOSIsCiAgInByb2ZpbGVOYW1lIiA6ICI4Qml0czFCeXRlIiwKICAic2lnbmF0dXJlUmVxdWlyZWQiIDogdHJ1ZSwKICAidGV4dHVyZXMiIDogewogICAgIlNLSU4iIDogewogICAgICAidXJsIiA6ICJodHRwOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlL2I4MjQzMjJmNzgzZGZkYWZkNzliMGY1MTdiNmRmOThkNmRjZjgwZjQ1ODZkYWVlMDY3MGNhOGNkYmY5YzRjOTMiLAogICAgICAibWV0YWRhdGEiIDogewogICAgICAgICJtb2RlbCIgOiAic2xpbSIKICAgICAgfQogICAgfQogIH0KfQ==",
+                    "m1pbB0coSS0xbvDOM7eDRFvXYAh7324wjlDWP1ypqf8FWEFFjKPOyWs7G4HIRZgoYQousVO9bPrERtuSrwUOQ8CpN2tpgXKMGwMxmYL8SYxOFyh4IR2UQvqnGwnai/50zc8hLDPdAJQOnxL5HdTSySSme3k7zE8zlLchQomhTR5LODIx/G36qdFkaWpmXszOtYaeZQ5ZScTmRE1HvE+GT+f+lXz7BTJU4b2RenDimPINC8gokBgSLMkFatWF9vuckZ2cV9evQu1AyxJ3TnoXFIyuaKP6vfmkb/Rtb1PiDCaRfmD30Pvwqa0kX4Qq3sYXq7fcPet4tVHwe5yCpMwK7BR6OZFH0hmcuaK6vpDlI+vVBVE9Dr5sid+lxlU/Vucs3Cc0fHwxk4aNMtopZKnv9L5dw+6cgIPEmWpUo7ZmUKh4v2gRKSPfWj6jGqZsHVuABzfp+O5hIFJe1cGjOmycUoDgxhSSHJhsY7N2Ks1ua+bU+JiVKcT/oSLUjVEo8KiybiWUnq4ppuzM8MHH6smENai2C6u/Q4T3SBc/i7KQuF+Qny/cEIevK1MjTuyMCcOh2i+owc0lI1mokApLSQWOkpIhOLIuYs2OOFeIq+6zfzvf/64afpedZGe1Dq6Nv8kbuvZlt72I+xJZj2HAIj8mRZ7TtMi7VE9e9j7uABK8kEE="
+            ),
+            new StaffSkin(
+                    "bar_vesper",
+                    "Vesper Mixologist",
+                    "ewogICJ0aW1lc3RhbXAiIDogMTc2NjAzOTAzMjIwNCwKICAicHJvZmlsZUlkIiA6ICJhYTUwNjRmMDUzOWQ0YmFhYTVkOGMzODllY2JiNGFlMSIsCiAgInByb2ZpbGVOYW1lIiA6ICJ4WF9FbXBsb3ltZW50X1h4IiwKICAic2lnbmF0dXJlUmVxdWlyZWQiIDogdHJ1ZSwKICAidGV4dHVyZXMiIDogewogICAgIlNLSU4iIDogewogICAgICAidXJsIiA6ICJodHRwOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlLzIyNzJhOGM0NjM3MWRkZjFjMDBmZDNhMjMxYjIwZDJhMWQzMjk3YTAyZDQzMTYzZWUyODIzY2FjYWYxMGI0NDciLAogICAgICAibWV0YWRhdGEiIDogewogICAgICAgICJtb2RlbCIgOiAic2xpbSIKICAgICAgfQogICAgfQogIH0KfQ==",
+                    "yGJXyLxZKGEQdD2gRfuH6HtfTJUmy8pgboeIAig8qv5w2WWbyUx+ZileCjoNIMgelkFRVujD9VpSm9O1/pnrpmmkGEmhkkoxuM54FT6lLV0rGuXjvHMRS/pIkHUNTWoS2jxFI/MQYONs/IrjAvi/0tuQLZaIBXAyQ4o1nmIzlzSYL6hDJ57zTWiEqPFH+BBgv/TqK/lxY3ojAXne4WD8jOFlqjq92LAmDLo6Qbezd+qBAZjPFIr2JNL38koxngwHXABsHUrpY5RzTRNVEjHNcOnEyCot2/nD3QJnMZoSnMUDHgkqyZkXwdebZ00PFo5/Dzo2WDP/Zu0eNUnGbvfTG+6RIImMmTj4l76JnkhyCaP/VP5iAQaQX9arrW6ZQ0cyDc8ZF3TcALA/7+LKs65XniI59KC55kNA/dpxoyaLCSphs9rksalbc2zq5uoTv0/2WkIYhMcCk5hKEDMxfwZ4MaQe7Au961iOyA6EwYokwTtqe3dOcxasdge6ehfu1nhlLI7QQYYWQ3R6ZnLv89dK2ZhB2OBN4JT69+IP7mSZejoTje97+oYgt7HELhZoB3FzzDh+4mMCs+HGJGWjEmBYPCPxn0S8ozaYdwwWCWv8O8C5qj78lIMHEbBo35I7I3imCU9ok9QHBhI4wgA6c0e5VZBPtDuQDd8TwCxylmRcZ1k="
+            ),
+            new StaffSkin(
+                    "bar_lazulite",
+                    "Lazulite Hostess",
+                    "ewogICJ0aW1lc3RhbXAiIDogMTY1NzI2MzAwMDc0MywKICAicHJvZmlsZUlkIiA6ICIxNmFkYTc5YjFjMDk0MjllOWEyOGQ5MjgwZDNjNjE5ZiIsCiAgInByb2ZpbGVOYW1lIiA6ICJMYXp1bGl0ZV9adG9uZSIsCiAgInNpZ25hdHVyZVJlcXVpcmVkIiA6IHRydWUsCiAgInRleHR1cmVzIiA6IHsKICAgICJTS0lOIiA6IHsKICAgICAgInVybCIgOiAiaHR0cDovL3RleHR1cmVzLm1pbmVjcmFmdC5uZXQvdGV4dHVyZS9hOGNhZWJmMWQ2NWY0NTA2OGNiNjI0ODY3NGRiMGQ5NzBmZjgyYjFmY2YwN2MyMGZiODQ3NWZkNjg4YTMxNGQxIiwKICAgICAgIm1ldGFkYXRhIiA6IHsKICAgICAgICAibW9kZWwiIDogInNsaW0iCiAgICAgIH0KICAgIH0KICB9Cn0=",
+                    "KuYWO6Ec2PgSJXIgHXfr0y4UaNExKeA7RWeFibdi/GQnw0rsmr5Oo9/qJRkIs6te4q5Wqg8VXS4yVioN3Fn6HD6ohjX5izl9jj5/Hn0GpdMuuvChZClE3SL0j63FssCjUruBb1hYCP8bXyU/pzceCOZLJ5cV4qGFtXKahvk5ogDQHMkgchUJU2miCGvRN5fFPs9LjetGJR/Z2HcWhpOG8o+WbMmVjpueuxlS3H66SEh2kgk4b8w09UEro9akHqTz8uopGW18X3ovt+1r2yODCG7vIaPeZ8lqfbge8SryFmmWwjIUYNz13WEFPigukzMurXOE/aDtxhRu3nNSeyONT3r10Q2JvH459IbXBuuYcceLXfmnUBPeAlSlRDViu2aHGt5QfkOdGcdDXgzWEVBsEvaXiCU+/c4s94wIOrxXsY020ZAEe75UfQD+0diup2M5Lehtzv4oyiZuHD4ScN82Do/PbDRrZPRK5OqCzokNpIS8BnO8SynauPdUU2ryYTPbPE+SExov42BygR2LbVMhytCYoGAFF8o5qaA9oaFnoxMo8iAgeTTYs7o25unWDIEaLX9wq+bEOBtJKDpbTJXk0u/NR1GOZpVJ0jHz/18H6tB3WAIV50/1zeDLPBhE8UTYlgKl9bR3dydCWxNOBB0hXWdDOpXSpB+kKI737OwqmKA="
+            )
+    );
+
+    private static final List<String> BARMAN_DEFAULT_SIR_GREETINGS = List.of(
+            "&#FDE68AWelcome, Sir! What can I pour for you tonight?",
+            "&#BAE6FDGood evening, Sir! Fancy a chilled signature cocktail?",
+            "&#34D399Welcome to the bar, Sir — click me anytime for drinks!",
+            "&#FACC15Right this way, Sir! Freshly shaken specials are ready.",
+            "&#E2E8F0Evening, Sir! Let me know if you'd like something on the rocks."
+    );
+
+    private static final List<String> BARMAN_AI_SERVE_LINES = List.of(
+            "&#FBCFE8Coming right up — one freshly shaken &#FFFFFF{drink}&#FBCFE8!",
+            "&#34D399Here you go, one ice-cold &#FFFFFF{drink}&#34D399!",
+            "&#FACC15Careful with that &#FFFFFF{drink}&#FACC15 — it kicks hard!",
+            "&#BAE6FDShaken smooth and poured fresh: &#FFFFFF{drink}&#BAE6FD!"
+    );
+
+    private static final List<String> BARMAN_AI_CHAT_LINES = List.of(
+            "&#FBCFE8Busy shift tonight — how's your luck treating you?",
+            "&#BAE6FDKeep the glasses moving, the floor's packed tonight!",
+            "&#FDE68AYou heard the beat drop earlier? Whole place shook!",
+            "&#34D399Need a top-up soon? Just lean on the counter!"
+    );
 
     private static final List<StaffSkin> FORMAL_SKINS = List.of(
             new StaffSkin(
@@ -324,7 +425,7 @@ public class CasinoStaffService implements Listener {
         player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7f, 1.25f);
         DCMessage.sendGeneral(player, "Given &#FACC15&lCasino Butler Wand &#0CBF93(Mode: "
                 + initialMode.hex() + initialMode.label() + "&#0CBF93).");
-        DCMessage.sendHelp(player, "&#FFFFFFClick NPC: &#CBD5E1Apply Staff | &#FFFFFFRight-Click Air: &#CBD5E1Cycle Table / VIP Table / Standing | &#FFFFFFShift+Left-Click NPC: &#CBD5E1Unbind");
+        DCMessage.sendHelp(player, "&#FFFFFFClick NPC: &#CBD5E1Apply Staff | &#FFFFFFRight-Click Air: &#CBD5E1Cycle Table / VIP / Standing / Bartender / Bouncer / DJ");
     }
 
     private ItemStack buildWandItem(StaffCategory mode) {
@@ -335,8 +436,8 @@ public class CasinoStaffService implements Listener {
             meta.lore(List.of(
                     ColorUtil.toComponent(" "),
                     ColorUtil.toComponent("&7┃ Mode: " + mode.hex() + mode.label()),
-                    ColorUtil.toComponent("&f┃ &7Left/Right-Click NPC to convert into Casino Staff"),
-                    ColorUtil.toComponent("&f┃ &7Right-Click Air to cycle &#0CBF93Table &7/ &#FACC15VIP Table &7/ &#38BDF8Standing"),
+                    ColorUtil.toComponent("&f┃ &7Left/Right-Click NPC to convert into Casino/Club Staff"),
+                    ColorUtil.toComponent("&f┃ &7Right-Click Air: &#0CBF93Table &7/ &#FACC15VIP &7/ &#38BDF8Standing &7/ &#EC4899Bartender &7/ &#EF4444Bouncer &7/ &#C084FCDJ"),
                     ColorUtil.toComponent("&f┃ &7Shift+Left-Click NPC to remove staff tag")
             ));
             meta.addEnchant(Enchantment.UNBREAKING, 1, true);
@@ -417,6 +518,34 @@ public class CasinoStaffService implements Listener {
         if (now < until) return;
         playerClickDebounceUntil.put(player.getUniqueId(), now + 350L);
 
+        if (rec.category.isBouncerRole()) {
+            NpcNavHelper.lookAt(npc, player.getEyeLocation());
+            if (leftClick) {
+                var clubAi = plugin.getRandomScriptsManager() != null ? plugin.getRandomScriptsManager().getCasinoClubAiService() : null;
+                if (clubAi != null && npc.getEntity() != null) {
+                    clubAi.registerClubTrouble(player, npc.getEntity().getLocation(), 2, "Security");
+                    return;
+                }
+            }
+            if (npc.getEntity() != null) {
+                String warn = BOUNCER_WARNINGS.get(ThreadLocalRandom.current().nextInt(BOUNCER_WARNINGS.size()));
+                spawnBubbleAboveNpc(npc.getId(), npc.getEntity(), warn, 2800L);
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_AMBIENT, 0.7f, 0.75f);
+            }
+            return;
+        }
+
+        if (rec.category.isDjRole()) {
+            NpcNavHelper.lookAt(npc, player.getEyeLocation());
+            if (npc.getEntity() != null) {
+                String hype = DJ_HYPE_CALLOUTS.get(ThreadLocalRandom.current().nextInt(DJ_HYPE_CALLOUTS.size()));
+                spawnBubbleAboveNpc(npc.getId(), npc.getEntity(), hype, 2800L);
+                player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.9f, 1.55f);
+                npc.getEntity().getWorld().spawnParticle(Particle.NOTE, npc.getEntity().getLocation().clone().add(0, 2.2, 0), 5, 0.4, 0.25, 0.4, 0.5);
+            }
+            return;
+        }
+
         if (rec.category == StaffCategory.VIP_TABLE && vipService != null && !vipService.isAuthorized(player)) {
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 0.95f);
             DCMessage.sendWarning(player, "High-stakes VIP Table Chips are reserved exclusively for &#FACC15VIP Casino Pass &#FDE047guests.");
@@ -426,12 +555,20 @@ public class CasinoStaffService implements Listener {
         player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.15f);
         NpcNavHelper.lookAt(npc, player.getEyeLocation());
 
-        final CasinoButlerService.Section targetSec = (rec.category == StaffCategory.VIP_TABLE)
-                ? CasinoButlerService.Section.VIP
-                : CasinoButlerService.Section.STANDARD;
-        int chipsIdx = CasinoButlerService.getCategoriesForSection(targetSec)
-                .indexOf(CasinoButlerService.CategoryType.CHIPS);
-        final int tabIndex = Math.max(0, chipsIdx);
+        final CasinoButlerService.Section targetSec;
+        final int tabIndex;
+        if (rec.category.isBarRole()) {
+            boolean clubBar = npc.isSpawned() && npc.getEntity() != null && npc.getEntity().getLocation().getZ() >= 250.0;
+            targetSec = clubBar ? CasinoButlerService.Section.CLUB : CasinoButlerService.Section.STANDARD;
+            tabIndex = 0; // Cocktails first at the bar
+        } else {
+            targetSec = (rec.category == StaffCategory.VIP_TABLE)
+                    ? CasinoButlerService.Section.VIP
+                    : CasinoButlerService.Section.STANDARD;
+            int chipsIdx = CasinoButlerService.getCategoriesForSection(targetSec)
+                    .indexOf(CasinoButlerService.CategoryType.CHIPS);
+            tabIndex = Math.max(0, chipsIdx);
+        }
 
         Bukkit.getScheduler().runTask(plugin, () -> {
             if (player.isOnline()) {
@@ -450,7 +587,10 @@ public class CasinoStaffService implements Listener {
     }
 
     private void convertNpcWithWand(Player admin, NPC npc, StaffCategory mode) {
-        StaffSkin chosenSkin = pickRandomFormalSkin();
+        StaffSkin chosenSkin = mode.isBarRole()
+                ? pickRandomFemaleBarSkin()
+                : (mode.isDjRole() ? SKIN_DJ_VEX
+                : (mode.isBouncerRole() ? FORMAL_SKINS.get(2) : pickRandomFormalSkin()));
         StaffNpcRecord rec = new StaffNpcRecord(npc.getId(), mode, chosenSkin.id());
         staffByNpcId.put(npc.getId(), rec);
         saveConfig();
@@ -480,6 +620,11 @@ public class CasinoStaffService implements Listener {
         npc.data().setPersistent(TAG_CASINO_STAFF, mode.name());
         npc.data().setPersistent(TAG_CASINO_STAFF_SKIN, skin.id());
 
+        // Enforce girl skin always on BARMAN NPCs so Club VIP nicknames ("babe" etc.) never come from a male skin
+        if (mode.isBarRole() && !isFemaleBarSkinId(skin.id())) {
+            skin = FEMALE_BAR_SKINS.get(0);
+        }
+
         // Turn off native player nameplate so only our 2-line Citizens hologram renders
         npc.data().setPersistent(NPC.Metadata.NAMEPLATE_VISIBLE, false);
         npc.data().setPersistent("nameplate-visible", false);
@@ -488,7 +633,7 @@ public class CasinoStaffService implements Listener {
         }
 
         // Clear all existing Citizens holograms & add the exact 2 lines (index 0 = bottom, index 1 = top)
-        setCitizensHologramLines(npc, List.of(HOLO_LINE_BOTTOM, HOLO_LINE_TOP));
+        setCitizensHologramLines(npc, List.of(resolveHoloBottomLine(mode), resolveHoloTopLine(npc, mode)));
 
         // Apply selected formal skin persistently
         try {
@@ -510,10 +655,32 @@ public class CasinoStaffService implements Listener {
                 npc.spawn(exact);
             } catch (Throwable ignored) {}
             SkinProcessor.hardenSpawnedCitizensSkin(npc, "cstaff_" + skin.id(), skin.value(), skin.signature(), null);
-            setCitizensHologramLines(npc, List.of(HOLO_LINE_BOTTOM, HOLO_LINE_TOP));
+            setCitizensHologramLines(npc, List.of(resolveHoloBottomLine(mode), resolveHoloTopLine(npc, mode)));
         } else if (npc.isSpawned()) {
             SkinProcessor.hardenSpawnedCitizensSkin(npc, "cstaff_" + skin.id(), skin.value(), skin.signature(), null);
         }
+    }
+
+    private String resolveHoloTopLine(NPC npc, StaffCategory mode) {
+        if (mode.isBouncerRole()) return HOLO_LINE_BOUNCER_TOP;
+        if (mode.isDjRole()) return HOLO_LINE_DJ_TOP;
+        if (!mode.isBarRole()) return HOLO_LINE_TOP;
+        Location loc = npc.getEntity() != null ? npc.getEntity().getLocation() : npc.getStoredLocation();
+        return (loc != null && loc.getZ() >= 250.0) ? HOLO_LINE_BAR_CLUB : HOLO_LINE_BAR_CASINO;
+    }
+
+    private String resolveHoloBottomLine(StaffCategory mode) {
+        if (mode.isBouncerRole()) return HOLO_LINE_BOUNCER_BOT;
+        if (mode.isDjRole()) return HOLO_LINE_DJ_BOT;
+        return HOLO_LINE_BOTTOM;
+    }
+
+    private boolean isFemaleBarSkinId(@Nullable String id) {
+        if (id == null) return false;
+        for (StaffSkin s : FEMALE_BAR_SKINS) {
+            if (s.id().equalsIgnoreCase(id)) return true;
+        }
+        return false;
     }
 
     @SuppressWarnings("unchecked")
@@ -559,8 +726,22 @@ public class CasinoStaffService implements Listener {
         return chosen;
     }
 
+    private StaffSkin pickRandomFemaleBarSkin() {
+        List<StaffSkin> pool = new ArrayList<>(FEMALE_BAR_SKINS);
+        if (pool.size() > 1 && !lastPickedSkinId.isBlank()) {
+            pool.removeIf(s -> s.id().equals(lastPickedSkinId));
+        }
+        StaffSkin chosen = pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
+        lastPickedSkinId = chosen.id();
+        return chosen;
+    }
+
     private StaffSkin resolveSkinById(@Nullable String id) {
         if (id != null) {
+            if (id.equalsIgnoreCase(SKIN_DJ_VEX.id())) return SKIN_DJ_VEX;
+            for (StaffSkin s : FEMALE_BAR_SKINS) {
+                if (s.id().equalsIgnoreCase(id)) return s;
+            }
             for (StaffSkin s : FORMAL_SKINS) {
                 if (s.id().equalsIgnoreCase(id)) return s;
             }
@@ -568,13 +749,30 @@ public class CasinoStaffService implements Listener {
         return FORMAL_SKINS.get(0);
     }
 
+    public boolean hasWandDjNear(@Nullable Location loc, double radius) {
+        if (loc == null || loc.getWorld() == null || CitizensAPI.getPlugin() == null || !CitizensAPI.hasImplementation()) return false;
+        double rSq = radius * radius;
+        for (StaffNpcRecord rec : staffByNpcId.values()) {
+            if (!rec.category.isDjRole()) continue;
+            NPC npc = CitizensAPI.getNPCRegistry().getById(rec.npcId);
+            if (npc != null && npc.isSpawned() && npc.getEntity() != null
+                    && loc.getWorld().equals(npc.getEntity().getWorld())
+                    && npc.getEntity().getLocation().distanceSquared(loc) <= rSq) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private @Nullable StaffNpcRecord resolveStaffRecord(NPC npc) {
         if (npc == null) return null;
         StaffNpcRecord rec = staffByNpcId.get(npc.getId());
         if (rec != null) return rec;
         if (npc.data().has(TAG_CASINO_STAFF)) {
-            StaffCategory cat = StaffCategory.fromString(String.valueOf(npc.data().get(TAG_CASINO_STAFF)));
-            String sk = npc.data().has(TAG_CASINO_STAFF_SKIN) ? String.valueOf(npc.data().get(TAG_CASINO_STAFF_SKIN)) : "formal";
+            Object rawCat = npc.data().get(TAG_CASINO_STAFF);
+            Object rawSkin = npc.data().has(TAG_CASINO_STAFF_SKIN) ? npc.data().get(TAG_CASINO_STAFF_SKIN) : null;
+            StaffCategory cat = StaffCategory.fromString(rawCat != null ? rawCat.toString() : null);
+            String sk = rawSkin != null ? rawSkin.toString() : "formal";
             rec = new StaffNpcRecord(npc.getId(), cat, sk);
             staffByNpcId.put(npc.getId(), rec);
             return rec;
@@ -589,6 +787,55 @@ public class CasinoStaffService implements Listener {
     private void tickSmartProximity() {
         if (staffByNpcId.isEmpty() || CitizensAPI.getPlugin() == null || !CitizensAPI.hasImplementation()) return;
         long now = System.currentTimeMillis();
+
+        // Ambient bartender cocktail shaking & wand DJ mixing/jumping animations
+        for (StaffNpcRecord rec : staffByNpcId.values()) {
+            NPC stNpc = CitizensAPI.getNPCRegistry().getById(rec.npcId);
+            if (stNpc == null || !stNpc.isSpawned() || stNpc.getEntity() == null) continue;
+            Entity ent = stNpc.getEntity();
+
+            if (rec.category.isDjRole()) {
+                Location nLoc = ent.getLocation();
+                if (nLoc.getWorld() != null && now >= rec.nextAmbientShakeAtMs) {
+                    rec.nextAmbientShakeAtMs = now + 900L + ThreadLocalRandom.current().nextInt(600);
+                    if (ent instanceof Player pl) {
+                        try { pl.swingMainHand(); } catch (Throwable ignored) {}
+                    }
+                    if (ent.isOnGround() && ThreadLocalRandom.current().nextInt(100) < 60) {
+                        ent.setVelocity(new org.bukkit.util.Vector(0, 0.28, 0));
+                    }
+                    nLoc.getWorld().spawnParticle(Particle.NOTE, nLoc.clone().add(0, 2.25, 0), 3, 0.35, 0.2, 0.35, 0.6);
+                    if (now >= rec.nextNpcBubbleAtMs && !activeBubblesByNpc.containsKey(rec.npcId)) {
+                        rec.nextNpcBubbleAtMs = now + 14_000L + ThreadLocalRandom.current().nextInt(8000);
+                        String shout = DJ_HYPE_CALLOUTS.get(ThreadLocalRandom.current().nextInt(DJ_HYPE_CALLOUTS.size()));
+                        spawnBubbleAboveNpc(rec.npcId, ent, shout, 3000L);
+                    }
+                }
+                continue;
+            }
+
+            if (!rec.category.isBarRole()) continue;
+            if (rec.shakerResetAtMs > 0L && now >= rec.shakerResetAtMs) {
+                rec.shakerResetAtMs = 0L;
+                if (ent instanceof org.bukkit.entity.LivingEntity le && le.getEquipment() != null) {
+                    le.getEquipment().setItemInMainHand(null);
+                }
+            }
+            if (now >= rec.nextAmbientShakeAtMs && !activeBubblesByNpc.containsKey(rec.npcId)) {
+                rec.nextAmbientShakeAtMs = now + 9000L + ThreadLocalRandom.current().nextInt(7000);
+                boolean nearPlayer = false;
+                Location nLoc = ent.getLocation();
+                for (Player pl : nLoc.getWorld().getPlayers()) {
+                    if (pl.getGameMode() != GameMode.SPECTATOR && pl.getLocation().distanceSquared(nLoc) <= 22.0 * 22.0) {
+                        nearPlayer = true;
+                        break;
+                    }
+                }
+                if (nearPlayer) {
+                    performBartenderShake(rec, stNpc, ent, now);
+                }
+            }
+        }
 
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (!player.isOnline() || player.getGameMode() == GameMode.SPECTATOR) continue;
@@ -620,7 +867,17 @@ public class CasinoStaffService implements Listener {
 
                 double distSq = pLoc.distanceSquared(nLoc);
 
-                if (rec.category.isTableRole()) {
+                if (rec.category.isDjRole()) continue; // DJ speaks via crowd hype shoutouts rather than arrival greetings
+
+                if (rec.category.isBouncerRole()) {
+                    if (distSq > (3.6 * 3.6)) continue;
+                    String pairKey = uid + ":" + rec.npcId;
+                    if (now < playerNpcCooldownUntil.getOrDefault(pairKey, 0L)) continue;
+                } else if (rec.category.isBarRole()) {
+                    if (distSq > (4.4 * 4.4)) continue;
+                    String pairKey = uid + ":" + rec.npcId;
+                    if (now < playerNpcCooldownUntil.getOrDefault(pairKey, 0L)) continue;
+                } else if (rec.category.isTableRole()) {
                     // Table & VIP Table Staff only engage guests seated at a table or actively playing Vegas
                     if (!seated && !inVegas) continue;
                     double maxRangeSq = inVegas ? (5.4 * 5.4) : (4.8 * 4.8);
@@ -653,7 +910,34 @@ public class CasinoStaffService implements Listener {
 
             // Choose context-appropriate non-repetitive message
             String msg;
-            if (bestRec.category.isTableRole()) {
+            if (bestRec.category.isBouncerRole()) {
+                msg = pickUniqueLine(uid, BOUNCER_WARNINGS);
+                playerGlobalCooldownUntil.put(uid, now + 20_000L);
+                playerNpcCooldownUntil.put(uid + ":" + bestRec.npcId, now + 45_000L);
+            } else if (bestRec.category.isBarRole()) {
+                boolean isVip = vipService != null && vipService.isAuthorized(player);
+                boolean inClub = bestNpc.getEntity().getLocation().getZ() >= 250.0;
+                if (isVip) {
+                    String addr = inClub ? butlerService.resolveClubNicknameWord(player) : butlerService.resolveHonorificWord(player);
+                    List<String> vipBar = inClub
+                            ? List.of(
+                                    "&#FBCFE8Welcome, " + addr + "! Pouring your usual tonight?",
+                                    "&#EC4899Good to see you at the bar, " + addr + "~ Something special?",
+                                    "&#FBCFE8Right this way, " + addr + "! Cocktails are ice-cold tonight."
+                            )
+                            : List.of(
+                                    "&#FACC15Welcome, " + addr + "! Top-shelf pours ready whenever you are.",
+                                    "&#FDE68AGood evening, " + addr + "! What can I shake for you tonight?",
+                                    "&#34D399At your service, " + addr + " — grab a seat or click me for drinks!"
+                            );
+                    msg = pickUniqueLine(uid, vipBar);
+                } else {
+                    // Default (non-VIP) users always get greeted respectfully as Sir in both Club & Casino
+                    msg = pickUniqueLine(uid, BARMAN_DEFAULT_SIR_GREETINGS);
+                }
+                playerGlobalCooldownUntil.put(uid, now + 18_000L);
+                playerNpcCooldownUntil.put(uid + ":" + bestRec.npcId, now + 38_000L);
+            } else if (bestRec.category.isTableRole()) {
                 if (bestRec.category == StaffCategory.VIP_TABLE && vipService != null && vipService.isAuthorized(player)) {
                     String title = butlerService.resolveHonorificWord(player);
                     List<String> vipPool = new ArrayList<>(inVegas ? TABLE_ACTIVE_GAME_LINES : TABLE_SEATED_LINES);
@@ -689,6 +973,69 @@ public class CasinoStaffService implements Listener {
             NpcNavHelper.lookAt(bestNpc, player.getEyeLocation());
             spawnBubbleAboveNpc(bestRec.npcId, bestNpc.getEntity(), msg, 3200L);
         }
+    }
+
+    private void performBartenderShake(StaffNpcRecord rec, NPC barNpc, Entity ent, long now) {
+        if (ent instanceof org.bukkit.entity.LivingEntity le && le.getEquipment() != null) {
+            ItemStack potion = new ItemStack(Material.POTION);
+            if (potion.getItemMeta() instanceof org.bukkit.inventory.meta.PotionMeta pm) {
+                pm.setColor(ThreadLocalRandom.current().nextBoolean() ? Color.fromRGB(236, 72, 153) : Color.fromRGB(56, 189, 248));
+                potion.setItemMeta(pm);
+            }
+            le.getEquipment().setItemInMainHand(potion);
+            rec.shakerResetAtMs = now + 2200L;
+        }
+        if (ent instanceof Player p) {
+            try { p.swingMainHand(); } catch (Throwable ignored) {}
+        }
+        Location loc = ent.getLocation();
+        if (loc.getWorld() != null) {
+            loc.getWorld().playSound(loc, Sound.BLOCK_BREWING_STAND_BREW, 0.25f, 1.45f);
+            loc.getWorld().spawnParticle(Particle.END_ROD, loc.clone().add(0, 1.4, 0), 3, 0.22, 0.15, 0.22, 0.01);
+        }
+    }
+
+    public @Nullable NPC findNearestBarmanNpc(@Nullable Location near, double maxRadius) {
+        if (near == null || near.getWorld() == null || CitizensAPI.getPlugin() == null || !CitizensAPI.hasImplementation()) {
+            return null;
+        }
+        NPC best = null;
+        double bestSq = maxRadius * maxRadius;
+        for (StaffNpcRecord rec : staffByNpcId.values()) {
+            if (!rec.category.isBarRole()) continue;
+            NPC npc = CitizensAPI.getNPCRegistry().getById(rec.npcId);
+            if (npc == null || !npc.isSpawned() || npc.getEntity() == null) continue;
+            Location nLoc = npc.getEntity().getLocation();
+            if (!near.getWorld().equals(nLoc.getWorld())) continue;
+            double dSq = near.distanceSquared(nLoc);
+            if (dSq <= bestSq) {
+                bestSq = dSq;
+                best = npc;
+            }
+        }
+        return best;
+    }
+
+    public void reactBarmanToAiPatron(@Nullable NPC barmanNpc, @Nullable Entity patronEnt, @Nullable String drinkName, boolean orderingDrink) {
+        if (barmanNpc == null || !barmanNpc.isSpawned() || barmanNpc.getEntity() == null) return;
+        StaffNpcRecord rec = staffByNpcId.get(barmanNpc.getId());
+        long now = System.currentTimeMillis();
+        Entity barEnt = barmanNpc.getEntity();
+        if (patronEnt != null) {
+            NpcNavHelper.lookAt(barmanNpc, patronEnt.getLocation().clone().add(0, 1.45, 0));
+        }
+        if (rec != null) {
+            performBartenderShake(rec, barmanNpc, barEnt, now);
+            if (now < rec.nextNpcBubbleAtMs || activeBubblesByNpc.containsKey(rec.npcId)) {
+                return;
+            }
+            rec.nextNpcBubbleAtMs = now + 5000L;
+        }
+        String line = orderingDrink
+                ? BARMAN_AI_SERVE_LINES.get(ThreadLocalRandom.current().nextInt(BARMAN_AI_SERVE_LINES.size()))
+                        .replace("{drink}", drinkName != null ? drinkName : "Velvet Martini")
+                : BARMAN_AI_CHAT_LINES.get(ThreadLocalRandom.current().nextInt(BARMAN_AI_CHAT_LINES.size()));
+        spawnBubbleAboveNpc(barmanNpc.getId(), barEnt, line, 2700L);
     }
 
     private @Nullable String resolveActiveVegasGame(Player player) {
@@ -748,19 +1095,15 @@ public class CasinoStaffService implements Listener {
     private void spawnBubbleAboveNpc(int npcId, Entity ent, String msg, long durationMs) {
         if (ent == null || !ent.isValid() || ent.getWorld() == null) return;
         removeBubbleForNpc(npcId);
-        Location at = ent.getLocation().clone().add(0, 2.75, 0);
-        TextDisplay td = ent.getWorld().spawn(at, TextDisplay.class, d -> {
-            d.text(ColorUtil.toComponent(msg));
-            d.setBillboard(Display.Billboard.CENTER);
-            d.setAlignment(TextDisplay.TextAlignment.CENTER);
-            d.setSeeThrough(false);
-            d.setShadowed(true);
-            d.setBackgroundColor(Color.fromARGB(135, 18, 12, 8));
-            d.setViewRange(0.45f);
-            d.setPersistent(false);
-            d.addScoreboardTag(TAG_STAFF_BUBBLE);
-        });
-        activeBubblesByNpc.put(npcId, new ActiveBubble(td, npcId, System.currentTimeMillis() + durationMs));
+        Location at = ent.getLocation().clone().add(0, 3.05, 0);
+        boolean isClub = at.getZ() >= 250.0;
+        dc.dcessentials.modules.npc.model.NpcFactionTheme theme = isClub
+                ? dc.dcessentials.modules.npc.model.NpcFactionTheme.CLUB
+                : dc.dcessentials.modules.npc.model.NpcFactionTheme.CASINO;
+        var layered = dc.dcessentials.modules.npc.backend.SpeechBubbleRenderer.spawnWorldBubble(
+                at, theme, msg, TAG_STAFF_BUBBLE, null);
+        if (layered == null) return;
+        activeBubblesByNpc.put(npcId, new ActiveBubble(layered, npcId, System.currentTimeMillis() + durationMs));
     }
 
     private void tickBubbles() {
@@ -771,30 +1114,26 @@ public class CasinoStaffService implements Listener {
             ActiveBubble b = it.next().getValue();
             NPC npc = (CitizensAPI.getPlugin() != null && CitizensAPI.hasImplementation())
                     ? CitizensAPI.getNPCRegistry().getById(b.npcId) : null;
-            if (now >= b.expiresAtMs || b.display == null || !b.display.isValid()
+            if (now >= b.expiresAtMs || b.bubble == null || !b.bubble.isAnyValid()
                     || npc == null || !npc.isSpawned() || npc.getEntity() == null) {
-                if (b.display != null && b.display.isValid()) {
-                    try { b.display.remove(); } catch (Throwable ignored) {}
-                }
+                if (b.bubble != null) b.bubble.removeAll();
                 it.remove();
                 continue;
             }
-            b.display.teleport(npc.getEntity().getLocation().clone().add(0, 2.75, 0));
+            b.bubble.teleport(npc.getEntity().getLocation().clone().add(0, 3.05, 0));
         }
     }
 
     private void removeBubbleForNpc(int npcId) {
         ActiveBubble old = activeBubblesByNpc.remove(npcId);
-        if (old != null && old.display != null && old.display.isValid()) {
-            try { old.display.remove(); } catch (Throwable ignored) {}
+        if (old != null && old.bubble != null) {
+            old.bubble.removeAll();
         }
     }
 
     private void clearAllBubbles() {
         for (ActiveBubble b : activeBubblesByNpc.values()) {
-            if (b.display != null && b.display.isValid()) {
-                try { b.display.remove(); } catch (Throwable ignored) {}
-            }
+            if (b.bubble != null) b.bubble.removeAll();
         }
         activeBubblesByNpc.clear();
     }

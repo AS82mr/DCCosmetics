@@ -66,6 +66,9 @@ public class NpcSetupWand implements Listener {
     private final Map<UUID, Long> lastClickTime = new HashMap<>();
     private final Map<UUID, Long> lastEntityInteractTime = new HashMap<>();
 
+    // Precision targeted NPC placement from Studio GUI (overrides sequential order cleanly)
+    private final Map<UUID, String> targetedCharOverride = new java.util.concurrent.ConcurrentHashMap<>();
+
     public void recordEntityInteract(UUID uuid) {
         lastEntityInteractTime.put(uuid, System.currentTimeMillis());
     }
@@ -160,6 +163,7 @@ public class NpcSetupWand implements Listener {
     }
 
     public void giveWand(Player player) {
+        targetedCharOverride.remove(player.getUniqueId());
         int nextUnplaced = getNextUnplacedStep(player);
         int currentStored = wandStep.getOrDefault(player.getUniqueId(), -1);
         int step = (currentStored > 0 && currentStored <= registry.getWandOrder().size()) ? currentStored : nextUnplaced;
@@ -167,6 +171,35 @@ public class NpcSetupWand implements Listener {
             step = nextUnplaced;
         }
         giveSetupWand(player, step);
+    }
+
+    /**
+     * Equips the Setup Wand aimed directly at one character from the Placement Studio.
+     */
+    public void armSpecificCharacter(Player player, String charId) {
+        if (player == null || charId == null) return;
+        String cleanId = charId.trim().toLowerCase(Locale.ROOT);
+        targetedCharOverride.put(player.getUniqueId(), cleanId);
+
+        boolean hasWand = false;
+        for (ItemStack it : player.getInventory().getContents()) {
+            if (isWand(it)) { hasWand = true; break; }
+        }
+        if (!hasWand) {
+            giveSetupWand(player, wandStep.getOrDefault(player.getUniqueId(), 1));
+        }
+
+        var arcReg = DCCosmetics.getInstance().getStoryArcRegistry();
+        NpcCharacter c = arcReg != null ? arcReg.getCharacter(cleanId) : registry.getCharacter(cleanId);
+        if (c == null) c = registry.getCharacter(cleanId);
+        player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.9f, 1.4f);
+        if (c != null) {
+            DCMessage.sendGeneral(player, "Precision Wand armed for &#FFFFFF" + c.getShortName()
+                    + " &8(" + c.getDistrict().getShortTitle() + ") &#0CBF93— Right-Click target block to place!");
+            DCMessage.sendInfo(player, "Spot Guide: &f" + c.getSituationNote());
+        } else {
+            DCMessage.sendGeneral(player, "Precision Wand armed for &#FFFFFF" + cleanId);
+        }
     }
 
     public void giveSetupWand(Player player, int step) {
@@ -351,6 +384,21 @@ public class NpcSetupWand implements Listener {
             spawnLoc.setYaw(player.getLocation().getYaw());
             spawnLoc.setPitch(0.0f);
 
+            // Precision Studio Override takes priority
+            String overrideId = targetedCharOverride.remove(player.getUniqueId());
+            if (overrideId != null) {
+                var arcReg = DCCosmetics.getInstance().getStoryArcRegistry();
+                NpcCharacter overrideChar = arcReg != null ? arcReg.getCharacter(overrideId) : null;
+                if (overrideChar == null) overrideChar = registry.getCharacter(overrideId);
+                if (overrideChar != null) {
+                    deployStepNpc(player, 0, overrideChar, spawnLoc);
+                    DCMessage.sendInfo(player, "Click &#FFFFFF/dcnpc setup &#BAE6FDto open the District Studio or click another spot to adjust.");
+                } else {
+                    DCMessage.sendError(player, "Unknown character '" + overrideId + "'.");
+                }
+                return;
+            }
+
             // Sub-Routine: Companion Workstation Placement
             if (companionSubStep.containsKey(player.getUniqueId())) {
                 int subStep = companionSubStep.get(player.getUniqueId());
@@ -390,14 +438,9 @@ public class NpcSetupWand implements Listener {
                 }
             }
 
-            // Normal Step: Deploy Main Questline NPC
+            // Normal Step: Deploy Main Questline NPC via PhoenixNPCs
             if (c == null) {
                 DCMessage.sendError(player, "Character at step #" + step + " (" + charId + ") not found in registry.");
-                return;
-            }
-
-            if (CitizensAPI.getPlugin() == null) {
-                DCMessage.sendError(player, "Citizens plugin is not active on this server.");
                 return;
             }
 
@@ -576,57 +619,46 @@ public class NpcSetupWand implements Listener {
     }
 
     private void deployStepNpc(Player player, int step, NpcCharacter c, Location loc) {
-        if (c.getSector() == 1) {
-            List<String> spawnWorlds = canonManager.getActiveSpawnWorlds();
-            for (String wName : spawnWorlds) {
-                World w = Bukkit.getWorld(wName);
-                if (w == null) continue;
+        if (c == null || loc == null || loc.getWorld() == null) return;
+        String wName = loc.getWorld().getName();
+        String wLower = wName.toLowerCase(Locale.ROOT);
+        boolean isSpawn = wLower.contains("main") || wLower.contains("snow") || wLower.contains("bw");
 
-                Location multiLoc = new Location(w, loc.getX(), loc.getY(), loc.getZ(), loc.getYaw(), 0.0f);
-                NPC existing = zoneManager.findCitizensNpc(c.getId(), wName);
-                if (existing != null && existing.isSpawned()) {
-                    existing.teleport(multiLoc, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-                    DCCosmetics.getInstance().getSkinProcessor().applyWorldSkin(existing, wName, c.getId());
-                    canonManager.configureNpcOverhead(existing, c, wName);
-                    canonManager.applyEngineMode(existing, c);
-                } else {
-                    NPC spawned = canonManager.spawnCitizensNpc(c, multiLoc, "live");
-                    canonManager.applyEngineMode(spawned, c);
-                }
-            }
-
-            canonManager.setLiveLocation(c.getId(), loc);
-            dc.dcessentials.modules.npc.model.NpcStage s1 = c.getStage(1);
-            if (s1 != null) {
-                s1.setStageLocation(loc);
-                registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-            }
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "citizens save");
-            player.playSound(loc, Sound.BLOCK_BEACON_ACTIVATE, 1.0f, 1.5f);
-            player.sendMessage(DragoncoteColor.PREFIX_GENERAL + "Deployed §f#" + step + " " + c.getShortName() + " §7(Replicated across §b" + spawnWorlds.size() + " Spawn Dimensions§7)!");
-        } else {
-            String worldName = loc.getWorld().getName();
-            NPC existing = zoneManager.findCitizensNpc(c.getId(), worldName);
-            if (existing != null && existing.isSpawned()) {
-                existing.teleport(loc, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-                DCCosmetics.getInstance().getSkinProcessor().applyWorldSkin(existing, worldName, c.getId());
-                canonManager.configureNpcOverhead(existing, c, worldName);
-                canonManager.applyEngineMode(existing, c);
-            } else {
-                NPC spawned = canonManager.spawnCitizensNpc(c, loc, "live");
-                canonManager.applyEngineMode(spawned, c);
-            }
-
-            canonManager.setLiveLocation(c.getId(), loc);
-            dc.dcessentials.modules.npc.model.NpcStage s1 = c.getStage(1);
-            if (s1 != null) {
-                s1.setStageLocation(loc);
-                registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-            }
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "citizens save");
-            player.playSound(loc, Sound.BLOCK_BEACON_ACTIVATE, 1.0f, 1.5f);
-            player.sendMessage(DragoncoteColor.PREFIX_GENERAL + "Deployed §f#" + step + " " + c.getShortName() + " §7in §b" + worldName + " §7(" + loc.getBlockX() + ", " + loc.getBlockY() + ", " + loc.getBlockZ() + ")!");
+        dc.dcessentials.modules.npc.model.NpcAnchorSpec spec = new dc.dcessentials.modules.npc.model.NpcAnchorSpec(
+                c.getId() + "_default",
+                c.getId(),
+                "default",
+                c.getDistrict().getId(),
+                wName,
+                loc.getX(),
+                loc.getY(),
+                loc.getZ(),
+                loc.getYaw(),
+                loc.getPitch()
+        );
+        var prev = c.getPrimaryAnchor();
+        if (prev != null) {
+            spec.setEngineMode(prev.getEngineMode());
+            spec.setModelId(prev.getModelId());
+            spec.setIdleAnimation(prev.getIdleAnimation());
         }
+        spec.setReplicateSpawnDimensions(isSpawn);
+        spec.setSituationGuide(c.getSituationNote());
+
+        var arcReg = DCCosmetics.getInstance().getStoryArcRegistry();
+        var mig = DCCosmetics.getInstance().getCitizensMigrationService();
+        if (arcReg != null) {
+            arcReg.saveAnchorLocation(spec);
+        }
+        if (mig != null) {
+            mig.spawnAnchorAllDimensions(spec);
+        }
+        canonManager.setLiveLocation(c.getId(), loc);
+
+        player.playSound(loc, Sound.BLOCK_BEACON_ACTIVATE, 1.0f, 1.5f);
+        String prefixNum = step > 0 ? ("#" + step + " ") : "";
+        player.sendMessage(DragoncoteColor.PREFIX_GENERAL + "Deployed §f" + prefixNum + c.getShortName()
+                + " §7(PhoenixNPC) in §b" + wName + " §7(" + loc.getBlockX() + ", " + loc.getBlockY() + ", " + loc.getBlockZ() + ")!");
     }
 
     public void showCompanionGuidance(Player player) {

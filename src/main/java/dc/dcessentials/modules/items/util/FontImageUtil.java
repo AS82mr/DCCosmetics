@@ -13,6 +13,7 @@ public class FontImageUtil {
 
     private static final Map<String, String> UNICODE_MAP = new HashMap<>();
     private static final Map<String, String> GLYPH_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, String> LIVE_IA_CACHE = new ConcurrentHashMap<>();
     private static volatile boolean iaReflectionResolved = false;
     private static volatile Constructor<?> iaWrapperCtor = null;
     private static volatile Method iaGetStringMethod = null;
@@ -112,6 +113,50 @@ public class FontImageUtil {
         UNICODE_MAP.put("socket_hex_epic", "\ue208");
         UNICODE_MAP.put("socket_hex_legendary", "\ue209");
         UNICODE_MAP.put("socket_hex_mastery", "\ue20a");
+
+        // DCNPC v2 ItemsAdder Speech Bubble Kit (dcbubbles namespace, 0xE300-0xE31B)
+        String[] bubbleThemes = {"rebellion", "casino", "blackmarket", "empire", "abyssal"};
+        int bubbleCode = 0xE300;
+        for (String theme : bubbleThemes) {
+            UNICODE_MAP.put("badge_" + theme, String.valueOf((char) bubbleCode++));
+            UNICODE_MAP.put("wing_l_" + theme, String.valueOf((char) bubbleCode++));
+            UNICODE_MAP.put("wing_r_" + theme, String.valueOf((char) bubbleCode++));
+            UNICODE_MAP.put("tail_" + theme, String.valueOf((char) bubbleCode++));
+        }
+        String[] questGlyphs = {"quest_avail", "quest_active", "quest_ready", "quest_side", "quest_memory",
+                "pill_cap_l", "pill_seg", "pill_cap_r",
+                "sci_track", "sci_travel", "sci_dossier", "sci_claim", "sci_continue", "sci_service",
+                "sci_choice_1", "sci_choice_2", "sci_choice_3", "sci_choice_4",
+                "sci_tag_tactical", "sci_tag_bold", "sci_tag_credits", "sci_tag_locked"};
+        for (String qg : questGlyphs) {
+            UNICODE_MAP.put(qg, String.valueOf((char) bubbleCode++));
+        }
+
+        // Custom sci-fi textured speech-bubble & interactive question-bubble panels (0xE330-0xE33F)
+        int panelCode = 0xE330;
+        for (String theme : bubbleThemes) {
+            UNICODE_MAP.put("bubble_bg_" + theme + "_1", String.valueOf((char) panelCode++));
+            UNICODE_MAP.put("bubble_bg_" + theme + "_2", String.valueOf((char) panelCode++));
+        }
+        String[] choicePanels = {"tactical", "bold", "credits", "default", "locked", "hover"};
+        for (String cp : choicePanels) {
+            UNICODE_MAP.put("choice_bg_" + cp, String.valueOf((char) panelCode++));
+        }
+
+        // Location & World Speech Bubble Extensions + Dragoncote Font Logo (0xE340-0xE35E)
+        String[] extThemes = {"slums", "club", "bw", "snow", "main"};
+        int extCode = 0xE340;
+        for (String theme : extThemes) {
+            UNICODE_MAP.put("badge_" + theme, String.valueOf((char) extCode++));
+            UNICODE_MAP.put("wing_l_" + theme, String.valueOf((char) extCode++));
+            UNICODE_MAP.put("wing_r_" + theme, String.valueOf((char) extCode++));
+            UNICODE_MAP.put("tail_" + theme, String.valueOf((char) extCode++));
+        }
+        for (String theme : extThemes) {
+            UNICODE_MAP.put("bubble_bg_" + theme + "_1", String.valueOf((char) extCode++));
+            UNICODE_MAP.put("bubble_bg_" + theme + "_2", String.valueOf((char) extCode++));
+        }
+        UNICODE_MAP.put("dc_logo", String.valueOf((char) extCode)); // 0xE35E
     }
 
     /**
@@ -231,6 +276,48 @@ public class FontImageUtil {
      * Wraps a font-image badge in pure white + reset formatting so it never inherits
      * italic styling or bleeds neighboring hex colors.
      */
+    /**
+     * Resolves a font-image glyph ONLY if ItemsAdder currently has it loaded (prevents
+     * broken tofu boxes before /iazip builds newly added PNGs, without caching misses).
+     */
+    public static String liveIaTag(String name) {
+        if (name == null || name.isBlank()) return "";
+        String lower = name.toLowerCase(Locale.ROOT).trim();
+        String explicitNs = lower.startsWith("dcbubbles:") ? "dcbubbles:"
+                : (lower.startsWith("lztooltips:") ? "lztooltips:" : null);
+        String clean = lower.replace("lztooltips:", "").replace("dcbubbles:", "").replace(":", "").trim();
+        String cached = LIVE_IA_CACHE.get(clean);
+        if (cached != null && !cached.isEmpty() && !cached.startsWith(":")) {
+            return "§r§f" + cached + "§r";
+        }
+        ensureIaReflection();
+        if (iaWrapperCtor != null && iaGetStringMethod != null) {
+            String[] tryNs = explicitNs != null
+                    ? new String[]{explicitNs + clean}
+                    : new String[]{"dcbubbles:" + clean, "lztooltips:" + clean};
+            for (String fullId : tryNs) {
+                try {
+                    Object wrapper = iaWrapperCtor.newInstance(fullId);
+                    String res = (String) iaGetStringMethod.invoke(wrapper);
+                    if (res != null && !res.isEmpty() && !res.startsWith(":")) {
+                        LIVE_IA_CACHE.put(clean, res);
+                        return "§r§f" + res + "§r";
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Resolves the inline Dragoncote dragon logo font icon if live in ItemsAdder,
+     * falling back cleanly to crisp cyan "DC" text before the pack rebuilds.
+     */
+    public static String dcLogoTag() {
+        String live = liveIaTag("dc_logo");
+        return !live.isEmpty() ? live : "&#0CBF93DC";
+    }
+
     public static String tag(String name) {
         String g = getGlyph(name);
         if (g == null || g.isEmpty() || g.startsWith(":")) {
@@ -342,7 +429,9 @@ public class FontImageUtil {
 
     public static void clearCache() {
         GLYPH_CACHE.clear();
+        LIVE_IA_CACHE.clear();
         iaReflectionResolved = false;
+        dc.dcessentials.modules.hud.EclipseHudService.clearDynamicBarCache();
     }
 
     private static void ensureIaReflection() {
@@ -362,26 +451,33 @@ public class FontImageUtil {
 
     public static String getGlyph(String name) {
         if (name == null) return "";
-        String clean = name.toLowerCase(Locale.ROOT).replace("lztooltips:", "").replace(":", "").trim();
+        String lower = name.toLowerCase(Locale.ROOT).trim();
+        String explicitNs = lower.startsWith("dcbubbles:") ? "dcbubbles:"
+                : (lower.startsWith("lztooltips:") ? "lztooltips:" : null);
+        String clean = lower.replace("lztooltips:", "").replace("dcbubbles:", "").replace(":", "").trim();
         String cached = GLYPH_CACHE.get(clean);
         if (cached != null) return cached;
 
         ensureIaReflection();
         // 1. Try ItemsAdder FontImageWrapper API via cached reflection
         if (iaWrapperCtor != null && iaGetStringMethod != null) {
-            try {
-                Object wrapper = iaWrapperCtor.newInstance("lztooltips:" + clean);
-                String result = (String) iaGetStringMethod.invoke(wrapper);
-                if (result != null && !result.isEmpty() && !result.startsWith(":")) {
-                    GLYPH_CACHE.put(clean, result);
-                    return result;
-                }
-            } catch (Throwable ignored) {
+            String[] tryNamespaces = explicitNs != null
+                    ? new String[]{explicitNs + clean}
+                    : new String[]{"lztooltips:" + clean, "dcbubbles:" + clean};
+            for (String fullId : tryNamespaces) {
+                try {
+                    Object wrapper = iaWrapperCtor.newInstance(fullId);
+                    String result = (String) iaGetStringMethod.invoke(wrapper);
+                    if (result != null && !result.isEmpty() && !result.startsWith(":")) {
+                        GLYPH_CACHE.put(clean, result);
+                        return result;
+                    }
+                } catch (Throwable ignored) {}
             }
         }
 
         // 2. Direct Unicode fallback
-        String fallback = UNICODE_MAP.getOrDefault(clean, UNICODE_MAP.getOrDefault(name.toLowerCase(Locale.ROOT), ":" + clean + ":"));
+        String fallback = UNICODE_MAP.getOrDefault(clean, UNICODE_MAP.getOrDefault(lower, ":" + clean + ":"));
         if (!fallback.startsWith(":")) {
             GLYPH_CACHE.put(clean, fallback);
         }
@@ -400,11 +496,12 @@ public class FontImageUtil {
             }
         }
 
-        // Fallback: replace known :lztooltips:xyz: or :xyz: tags with Unicode glyphs
+        // Fallback: replace known :lztooltips:xyz:, :dcbubbles:xyz:, or :xyz: tags with Unicode glyphs
         for (Map.Entry<String, String> entry : UNICODE_MAP.entrySet()) {
             String key = entry.getKey();
             String glyph = entry.getValue();
             text = text.replace(":lztooltips:" + key + ":", glyph);
+            text = text.replace(":dcbubbles:" + key + ":", glyph);
             text = text.replace(":" + key + ":", glyph);
         }
 

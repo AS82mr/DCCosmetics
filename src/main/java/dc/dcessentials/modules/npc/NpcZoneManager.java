@@ -2,6 +2,7 @@ package dc.dcessentials.modules.npc;
 
 import dc.dccosmetics.DCCosmetics;
 import dc.dcessentials.core.util.DCMessage;
+import dc.dcessentials.modules.npc.listener.CitizensNpcListener;
 import dc.dcessentials.modules.npc.model.NpcCharacter;
 import dc.dcessentials.modules.npc.model.NpcZone;
 import dc.dcessentials.modules.npc.util.DragoncoteColor;
@@ -139,19 +140,33 @@ public class NpcZoneManager {
         slumsZone.addAlias("sewers");
         registerZone(slumsZone, "prisoner404", "nadia", "gideon", "sorsha", "rats", "twitch", "finch");
 
-        // 17. The Black Drift Casino
+        // 17. The Black Drift Casino & Velvet Club
         NpcZone casinoZone = new NpcZone("casino", "The Black Drift Casino", Material.EMERALD, "warp casino");
         casinoZone.addAlias("drift");
         casinoZone.addAlias("blackdrift");
         casinoZone.addAlias("roulette");
         registerZone(casinoZone, "valerio", "slick", "brutus", "garrick");
 
-        // 18. Black Market & Chop Shop
-        NpcZone bmZone = new NpcZone("blackmarket", "Black Market & Chop Shop", Material.REDSTONE_TORCH, "warp blackmarket");
-        bmZone.addAlias("bm");
-        bmZone.addAlias("chopshop");
-        bmZone.addAlias("contraband");
-        registerZone(bmZone, "shade", "krux", "nyx", "vector", "roxy");
+        NpcZone casinoVipZone = new NpcZone("casino_vip", "Casino VIP Lounge", Material.GOLD_BLOCK, "warp casino");
+        casinoVipZone.addAlias("viplounge");
+        casinoVipZone.addAlias("lounge");
+        registerZone(casinoVipZone, "celeste", "senator_cassian", "senator_marcus");
+
+        NpcZone clubVipZone = new NpcZone("club_vip", "Velvet Club & VIP", Material.AMETHYST_CLUSTER, "warp club");
+        clubVipZone.addAlias("club");
+        clubVipZone.addAlias("vipclub");
+        clubVipZone.addAlias("catwalk");
+        registerZone(clubVipZone, "velvet", "darius", "senator_elena");
+
+        // 18. Spaceport Docks & Multi-Floor Black Market (Unified structure at room1)
+        NpcZone portBmZone = new NpcZone("port_blackmarket", "Spaceport & Blackmarket", Material.REDSTONE_TORCH, "warp port");
+        portBmZone.addAlias("blackmarket");
+        portBmZone.addAlias("bm");
+        portBmZone.addAlias("port");
+        portBmZone.addAlias("docks");
+        portBmZone.addAlias("chopshop");
+        portBmZone.addAlias("contraband");
+        registerZone(portBmZone, "shade", "krux", "nyx", "vector", "roxy", "dockmaster_vance", "elevator_broker");
 
         // 19. Imperial Citadel
         NpcZone citadelZone = new NpcZone("citadel", "Imperial Citadel", Material.BLAST_FURNACE, "warp citadel");
@@ -164,6 +179,33 @@ public class NpcZoneManager {
         spireZone.addAlias("throne");
         spireZone.addAlias("emperor");
         registerZone(spireZone, "emperor");
+
+        // 21. Abyssal Sunken Town & Memory Mirrors (world: islands)
+        NpcZone abyssalZone = new NpcZone("abyssal", "Abyssal Sunken Town", Material.PRISMARINE_CRYSTALS, "warp abyssal");
+        abyssalZone.addAlias("islands");
+        abyssalZone.addAlias("sunkentown");
+        abyssalZone.addAlias("mirrors");
+        abyssalZone.addAlias("abyss");
+        registerZone(abyssalZone, "kelvin", "maren", "archivist_solis", "young_corvus_echo");
+    }
+
+    private void seedVerifiedZoneFallbacks() {
+        var lc = Bukkit.getWorld("lowercity");
+        if (lc != null) {
+            if (zones.containsKey("port_blackmarket") && zones.get("port_blackmarket").getWarpLocation() == null) {
+                zones.get("port_blackmarket").setWarpLocation(new Location(lc, 886.58, 115.0, -389.64, -134.52f, 0f));
+            }
+            if (zones.containsKey("casino_vip") && zones.get("casino_vip").getWarpLocation() == null) {
+                zones.get("casino_vip").setWarpLocation(new Location(lc, 135.5, 138.0, 225.5, 90f, 0f));
+            }
+            if (zones.containsKey("club_vip") && zones.get("club_vip").getWarpLocation() == null) {
+                zones.get("club_vip").setWarpLocation(new Location(lc, 135.6, 138.0, 280.5, 90f, 0f));
+            }
+        }
+        var isl = Bukkit.getWorld("islands");
+        if (isl != null && zones.containsKey("abyssal") && zones.get("abyssal").getWarpLocation() == null) {
+            zones.get("abyssal").setWarpLocation(new Location(isl, -49.4, 66.0, -27.5, 0f, 0f));
+        }
     }
 
     private void registerZone(NpcZone zone, String... npcs) {
@@ -281,6 +323,7 @@ public class NpcZoneManager {
         if (Bukkit.getPluginManager().getPlugin("Citizens") == null || !CitizensAPI.hasImplementation() || charId == null) return null;
 
         for (NPC npc : CitizensAPI.getNPCRegistry()) {
+            if (CitizensNpcListener.isNonStorylineManagedNpc(npc)) continue;
             boolean match = false;
             if (npc.data().has("dcnpc_id")) {
                 String rawTag = npc.data().get("dcnpc_id").toString();
@@ -313,6 +356,7 @@ public class NpcZoneManager {
         if (Bukkit.getPluginManager().getPlugin("Citizens") == null || !CitizensAPI.hasImplementation() || charId == null) return list;
 
         for (NPC npc : CitizensAPI.getNPCRegistry()) {
+            if (CitizensNpcListener.isNonStorylineManagedNpc(npc)) continue;
             boolean match = false;
             if (npc.data().has("dcnpc_id")) {
                 String rawTag = npc.data().get("dcnpc_id").toString();
@@ -333,12 +377,27 @@ public class NpcZoneManager {
     }
 
     /**
-     * Returns true if the NPC is currently spawned in any active world.
+     * Returns true if the NPC is currently placed either via PhoenixNPCs backend
+     * or legacy Citizens registry.
      */
     public boolean isNpcSpawnedAnywhere(String charId) {
+        if (charId == null || charId.isBlank()) return false;
+        var backend = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getPhoenixNpcBackend() : null;
+        if (backend != null && backend.isAvailable()) {
+            var arcReg = DCCosmetics.getInstance().getStoryArcRegistry();
+            if (arcReg != null) {
+                for (var anchor : arcReg.getAnchorsForCharacter(charId)) {
+                    if (backend.hasAnchor(anchor.getAnchorId())) return true;
+                }
+            }
+            if (backend.hasAnchor(charId + "_default") || backend.hasAnchor(charId)) {
+                return true;
+            }
+        }
         if (Bukkit.getPluginManager().getPlugin("Citizens") == null || !CitizensAPI.hasImplementation()) return false;
 
         for (NPC npc : CitizensAPI.getNPCRegistry()) {
+            if (CitizensNpcListener.isNonStorylineManagedNpc(npc)) continue;
             String cId = null;
             if (npc.data().has("dcnpc_id")) {
                 cId = npc.data().get("dcnpc_id").toString();
@@ -376,21 +435,35 @@ public class NpcZoneManager {
 
         YamlConfiguration cfg = YamlConfiguration.loadConfiguration(zonesConfigFile);
         ConfigurationSection sec = cfg.getConfigurationSection("zones");
-        if (sec == null) return;
+        if (sec == null) {
+            seedVerifiedZoneFallbacks();
+            return;
+        }
 
+        boolean repairedLegacyBm = false;
         for (String key : sec.getKeys(false)) {
-            NpcZone zone = zones.get(key.toLowerCase());
+            String normalizedKey = key.equalsIgnoreCase("blackmarket") ? "port_blackmarket" : key.toLowerCase();
+            NpcZone zone = zones.get(normalizedKey);
             if (zone == null) {
                 String dName = sec.getString(key + ".display_name", key);
                 String cmd = sec.getString(key + ".warp_command", "warp " + key);
-                zone = new NpcZone(key, dName, Material.COMPASS, cmd);
-                zones.put(key.toLowerCase(), zone);
+                zone = new NpcZone(normalizedKey, dName, Material.COMPASS, cmd);
+                zones.put(normalizedKey, zone);
             }
 
             if (sec.contains(key + ".warp_location")) {
                 try {
                     Location loc = sec.getLocation(key + ".warp_location");
-                    if (loc != null) zone.setWarpLocation(loc);
+                    if (loc != null) {
+                        // Repair bogus legacy blackmarket (-3.5, 131, 181.5) onto verified room1 structure
+                        if (key.equalsIgnoreCase("blackmarket")
+                                && Math.abs(loc.getX() - (-3.5)) < 6.0
+                                && Math.abs(loc.getZ() - 181.5) < 6.0) {
+                            repairedLegacyBm = true;
+                        } else {
+                            zone.setWarpLocation(loc);
+                        }
+                    }
                 } catch (Throwable ignored) {}
             }
 
@@ -398,6 +471,10 @@ public class NpcZoneManager {
                 List<String> npcs = sec.getStringList(key + ".bound_npcs");
                 for (String n : npcs) zone.addBoundNpc(n);
             }
+        }
+        seedVerifiedZoneFallbacks();
+        if (repairedLegacyBm) {
+            saveConfig();
         }
     }
 

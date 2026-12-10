@@ -683,6 +683,11 @@ public class KeystoneMenu implements DceGui {
                 GemShopGuiFrame.goBack(player);
                 return;
             }
+            if (slot == GemShopGuiFrame.HUB_SLOT) {
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.7f, 1.0f);
+                GemShopGuiFrame.transition(player, new dc.dccosmetics.gui.ProfileGUI(player, player).getInventory());
+                return;
+            }
 
             if (slot == SIDEBAR_ENERGY_SLOT) {
                 if (menu.activeTab != Tab.ENERGY) {
@@ -762,6 +767,10 @@ public class KeystoneMenu implements DceGui {
                 }
                 teleMgr.getPersistence().saveNow(profile);
                 KeystoneLoreTokens.scheduleInventoryRefresh(player);
+                if (accepted > 0 && DCCosmetics.getInstance().getStoryDialogueRouter() != null) {
+                    DCCosmetics.getInstance().getStoryDialogueRouter().recordObjectiveProgress(
+                            player, dc.dcessentials.modules.npc.model.StageActionType.CHARGE_KEYSTONE, "tesseract_cube", accepted);
+                }
 
                 player.playSound(player.getLocation(), Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 0.9f, 1.3f);
                 DCMessage.sendGeneral(player, "Injected &#FFFFFF+" + accepted + " 🗲 &#0CBF93into your Keystone (&#FFFFFF" + profile.getEnergy() + "/" + effectiveMax + " 🗲&#0CBF93).");
@@ -806,6 +815,10 @@ public class KeystoneMenu implements DceGui {
                 }
                 teleMgr.getPersistence().saveNow(profile);
                 KeystoneLoreTokens.scheduleInventoryRefresh(player);
+                if (accepted > 0 && DCCosmetics.getInstance().getStoryDialogueRouter() != null) {
+                    DCCosmetics.getInstance().getStoryDialogueRouter().recordObjectiveProgress(
+                            player, dc.dcessentials.modules.npc.model.StageActionType.CHARGE_KEYSTONE, "tesseract_cube", accepted);
+                }
 
                 player.playSound(player.getLocation(), Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 0.9f, 1.4f);
                 DCMessage.sendGeneral(player, "Injected &#FFFFFF+" + accepted + " 🗲 &#0CBF93from cursor (&#FFFFFF" + profile.getEnergy() + "/" + effectiveMax + " 🗲&#0CBF93).");
@@ -859,6 +872,13 @@ public class KeystoneMenu implements DceGui {
             var itemMod = DCCosmetics.getInstance().getItemModule();
             ScrollRegistry scrollReg = itemMod != null ? itemMod.getScrollRegistry() : null;
             if (scrollReg == null) return;
+
+            var abyssalMgr = DCCosmetics.getInstance().getAbyssalManager();
+            if (abyssalMgr != null && abyssalMgr.isRestrictedInAbyssal(player)) {
+                DCMessage.sendWarning(player, "Keystone infusions are soul-bound while inside the Abyssal Dream!");
+                player.playSound(player.getLocation(), Sound.BLOCK_ANVIL_LAND, 0.35f, 1.55f);
+                return;
+            }
 
             List<String> current = new ArrayList<>(KeystoneDetector.socketedScrolls(equipped));
             ItemStack cursor = event.getCursor();

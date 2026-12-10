@@ -214,7 +214,7 @@ public class DCEssentialsCommand implements CommandExecutor {
                     try {
                         int amt = Integer.parseInt(args[3]);
                         dcXp.grantRawDcXp(target, amt, "Admin Grant");
-                        DCMessage.sendInfo(sender, "Granted &#38BDF8+" + amt + " DC XP &#BAE6FDto &#FFFFFF"
+                        DCMessage.sendInfo(sender, "Granted &#38BDF8+" + amt + " " + dc.dcessentials.modules.items.util.FontImageUtil.dcLogoTag() + " &#38BDF8XP &#BAE6FDto &#FFFFFF"
                                 + target.getName() + " &#BAE6FD(now Lv." + dcXp.getLevel(target) + ").");
                     } catch (NumberFormatException ex) {
                         DCMessage.sendError(sender, "Invalid XP amount: " + args[3]);
@@ -376,6 +376,14 @@ public class DCEssentialsCommand implements CommandExecutor {
             if (args.length >= 4) {
                 try { amount = Integer.parseInt(args[3]); } catch (NumberFormatException ignored) {}
             }
+            dc.dcessentials.modules.items.model.IngredientPurity.Grade explicitPurity = null;
+            if (args.length >= 5) {
+                if ("roll".equalsIgnoreCase(args[4]) || "random".equalsIgnoreCase(args[4])) {
+                    explicitPurity = dc.dcessentials.modules.items.model.IngredientPurity.rollDropGrade(0.0);
+                } else {
+                    explicitPurity = dc.dcessentials.modules.items.model.IngredientPurity.parse(args[4]);
+                }
+            }
 
             ItemModule mod = DCCosmetics.getInstance().getItemModule();
             if (mod == null) {
@@ -383,7 +391,7 @@ public class DCEssentialsCommand implements CommandExecutor {
                 return true;
             }
 
-            ItemStack stack = mod.getItemRegistry().createItemStack(itemId, amount);
+            ItemStack stack = mod.getItemRegistry().createItemStack(itemId, amount, explicitPurity);
             if (stack == null) {
                 // Try scroll registry as fallback
                 stack = mod.getScrollRegistry().createScrollItem(itemId, amount);
@@ -392,7 +400,8 @@ public class DCEssentialsCommand implements CommandExecutor {
             if (stack != null) {
                 target.getInventory().addItem(stack).values().forEach(drop ->
                         target.getWorld().dropItemNaturally(target.getLocation(), drop));
-                DCMessage.sendGeneral(sender, "Delivered &#FFFFFF" + amount + "x " + itemId + " &#0CBF93to &#FFFFFF" + target.getName() + "&#0CBF93.");
+                String purityTag = explicitPurity != null ? " (" + explicitPurity.getDisplayName() + " " + explicitPurity.getPercent() + "%)" : "";
+                DCMessage.sendGeneral(sender, "Delivered &#FFFFFF" + amount + "x " + itemId + purityTag + " &#0CBF93to &#FFFFFF" + target.getName() + "&#0CBF93.");
             } else {
                 DCMessage.sendError(sender, "Item or scroll '" + itemId + "' not found.");
             }
@@ -650,6 +659,10 @@ public class DCEssentialsCommand implements CommandExecutor {
             return true;
         }
 
+        if (sub.equals("diag") || sub.equals("diagnostics") || sub.equals("crawler") || sub.equals("radar")) {
+            return dc.dcessentials.modules.diagnostics.DiagnosticsCommand.execute(sender, args);
+        }
+
         if (sub.equals("loot")) {
             if (!sender.hasPermission("dragoncote.admin") && !sender.hasPermission("dcessentials.admin")) {
                 DCMessage.sendError(sender, "You do not have permission to access loot pools.");
@@ -687,7 +700,7 @@ public class DCEssentialsCommand implements CommandExecutor {
             return true;
         }
 
-        DCMessage.sendHelp(sender, "Usage: &#FFFFFF/dce [items|editor|import|tester|curator|give|update|unbind|emperor|loot|events|status|reload]");
+        DCMessage.sendHelp(sender, "Usage: &#FFFFFF/dce [items|editor|import|tester|curator|give|update|unbind|emperor|loot|events|diag|status|reload]");
         return true;
     }
 }

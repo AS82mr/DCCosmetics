@@ -28,6 +28,7 @@
         <a class="toc-chip" href="#sec-tooltips">Expandable Tooltips</a>
         <a class="toc-chip" href="#sec-warper">Void Warper</a>
         <a class="toc-chip" href="#sec-scrolls">Scrolls Catalog</a>
+        <a class="toc-chip" href="#sec-abyssal-armor">Abyssal Armor Tiers</a>
       </div>
 
       <section class="wiki-sec" id="sec-stats">
@@ -136,6 +137,7 @@
               <li><strong>Tooltip Styles (<code>tooltip_style</code>):</strong> Configured per rarity in <code>rarities.yml</code> (with <code>mastery</code> mapped to <code>lztooltips:artifact</code> and matching <code>mastery_*</code>/<code>artifact_*</code> sprites under <code>ItemsAdder/contents/lztooltips/resourcepack/assets/</code>). Slot-specific category badges (<code>:lztooltips:amulet:</code>, <code>:lztooltips:cloak:</code>, <code>:lztooltips:gloves:</code>, <code>:lztooltips:keystone:</code>) render non-italic via <code>§r§f...§r</code> + Adventure Components; attuned Keystones dynamically append live state sprites (<code>CHARGED</code> / <code>LOW</code> / <code>OVERLOAD</code> / <code>PARKED</code>) and chromatic spectrum / thermal sprite bars. Live items auto-heal mismatched tooltip styles on inventory refresh and outgoing packets.</li>
               <li><strong>Dynamic <code>↯</code> &amp; Aegis Integrity Stats:</strong> Ability costs written with <code>{mc:...}</code> dynamically display the viewer's Conduit/Keystone-discounted <code>↯</code> cost only inside their own inventory; <code>Aegis Shield</code> renders live <code>Integrity</code> bar telemetry directly inside the top Stats block above its small-caps tactical ability lines.</li>
               <li><strong>Guild Bastion Hardware Category (<code>GUILDS</code>):</strong> All 13 Guild items (<code>Power Cable</code>, <code>Flex Repeater</code>, <code>Relay Cable</code>, Extractors, Turrets, Defense Blocks, <code>Breach Charge</code>, <code>Siege Turret</code>, reusable Tesseract-recharged <code>Aegis Shield</code>, and <code>EMP Beacon</code>) are registered as <code>version: 2</code> <code>DCEItem</code>s under <code>ItemCategory.GUILDS</code> with standardized small-caps triggers and Guild/Core unlock gates in <code>/guild armory</code>.</li>
+              <li><strong>Ingredient Purity System (<code>purity_enabled</code>):</strong> Stackable Ingredients (including the 4 Abyssal Sump mining resources: <code>Kouroush Vein Shard</code>, <code>Kouroush Ore Chunk</code>, <code>Abyssal Sump Stone</code>, and <code>Sump Trench Residue</code>) stamp discrete PDC grades — <code>Impure (20%)</code> &rarr; <code>Standard (45%)</code> &rarr; <code>Refined (70%)</code> &rarr; <code>Pure (90%)</code> &rarr; <code>Pristine (100%)</code> — replacing compacted item clutter. Higher grades scale displayed rarity, drop-beam VFX, and future recycling yields while stacking cleanly to 64 per grade.</li>
               <li><strong>Casino &amp; Club Autonomous Stage Equipment (<code>CASINO</code>) + 3D Item Models:</strong> Stored under <code>DCEssentials/items/casino/&lt;rarity&gt;/</code> with <strong>5 purely autonomous</strong>, non-interactable placeable nightclub fixtures (<code>Stage CO2 Smoke Jet</code>, <code>Stage Pyro Fireworks</code>, <code>Club Music Player</code>, <code>Sub-Bass Explosion Rig</code>, and <code>Sweeping Laser Array</code>). Right-Click any block to anchor the rotated 3D <code>ItemDisplay</code> (persisted in <code>Events/casino_dancefloor.yml</code>; Left-Click owner/staff pickup): placed hardware runs completely on its own, syncing beat loops, fog jets, zero-damage fireworks, fake music-drop explosions, RGB laser sweeps &amp; LED dance floor patterns with world time. <code>DCEItem</code>s support both <code>item_model</code> (<code>NamespacedKey</code> furniture models via <code>ItemMeta.setItemModel</code>) and <code>itemsadder_id</code> alongside an in-editor visual <strong>3D Model Picker</strong> (Slot 19 in <code>ItemEditorGUI</code>).</li>
               <li><code>/dce inspect</code> — Read-only GUI displaying the full expanded breakdown of your held item.</li>
             </ul>
@@ -218,7 +220,69 @@
               <li><strong>Keystone Sockets (<code>+1</code>, Max <code>4</code>):</strong> Adds a 4th Infusion bay to Rare/Epic/Legendary Keystones, preserved when upgrading tiers via <code>/forge</code> and editable in <code>/keystone</code> Slots <code>20–23</code>.</li>
               <li><strong>Cosmetic Glamour Socket (Max <code>1</code>):</strong> Adds a dedicated cosmetic skin badge onto eligible equipment.</li>
               <li><strong>Live <code>TooltipRenderer</code>:</strong> Automatically renders all unlocked badges (<code>socket_combat_slots</code>, <code>socket_mastery_slots</code>, <code>socket_keystone_slots</code>) inside one clean horizontal bar.</li>
-              <li><strong>Sovereign Catalysts &amp; Anti-Inflation Salvage (<code>/forge salvage</code>):</strong> Slot <code>24</code> on the Forge Bays tab dismantles excess DCE gear, Keystones, or Scrolls into non-cash Forge catalysts (<code>tesseract_cube</code>, <code>chrono_ember</code>, <code>infusion_catalyst</code>, <code>void_tempered_alloy</code>, <code>sovereign_seal_fragment</code>) with Shift-Click protection for Legendary/Mastery items, feeding Sovereign Amulet/Cloak/Gloves synthesis in <code>forge.yml</code>.</li>
+              <li><strong>Sovereign Catalysts &amp; Anti-Inflation Salvage (<code>/forge salvage</code>):</strong> Slot <code>24</code> on the Forge Bays tab dismantles excess DCE gear, Keystones, or Scrolls into non-cash Forge catalysts (<code>tesseract_cube</code>, <code>chrono_ember</code>, <code>infusion_catalyst</code>, <code>void_tempered_alloy</code>, <code>sovereign_seal_fragment</code>) with Shift-Click protection for Legendary/Mastery items, feeding Sovereign Relic &amp; Socket synthesis in <code>forge.yml</code>.</li>
+              <li><strong>Rarity Drop Light Beams (<code>RarityDropVfxListener</code>):</strong> Dropped <code>DCEItem</code>s, Scrolls, and Companion items automatically project a full-bright, billboarded <code>lemon_vfxdrop</code> halo &amp; vertical beam tinted to their configured <code>ItemRarity</code> color (Gray Common, Green Uncommon, Aqua Rare, Purple Epic, Gold Legendary, Crimson Mastery) until picked up or despawned.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="wiki-sec" id="sec-abyssal-armor">
+        <h2>Abyssal Diver Armor Progression (3 Tiers)</h2>
+        <p>The unified Abyssal Dive Armor set (<code>abyssal_diver_{epic,legendary,mastery}_*</code>) pairs a custom sculpted 3D Blockbench Helmet (single merged <code>64&times;32</code> atlas per tier, wrap-around animated <code>abyssal_visor_overlay</code> window, dorsal fin crest, blinking <code>helmet_led</code> headlamp beacon, and closed inner shell) with crisp native <code>64&times;32</code> pixel-art Chestplates, Leggings, and Boots (<code>armor/abyssal_diver/{tier}_layer{1,2}.png</code>) that flex cleanly with player movement and feature matching <code>32&times;32</code> inventory icons. Color themes follow Mastery&rsquo;s deep crimson + high-contrast yellow (<code>#F0FF00</code>), Legendary&rsquo;s burnished gold + electric cyan (<code>#00F0FF</code>), and Epic&rsquo;s dark plum + cyber-lime (<code>#B4FF00</code>). Legacy duplicate armor and old futuristic wing sets have been removed.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Set &amp; Rarity</th><th>Theme Palette</th><th>4pc Vanilla Attributes</th><th>Key DCE Stats (4pc)</th><th>4/4 Set Bonus &amp; Sockets</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Abyssal Diver</strong> (<code>EPIC</code> &middot; 3&#9733;)</td>
+                <td>Dark Plum &amp; <code>#B4FF00</code> Cyber-Lime</td>
+                <td><code>20</code> Armor, <code>8</code> Toughness, <code>+0.20</code> KB, <code>+2 HP</code>, <code>+1.0 O&#x2082;</code></td>
+                <td>Ward <code>22%</code>, Bastion <code>13%</code>, Aegis <code>11%</code>, Thermal <code>11%</code></td>
+                <td><strong>Recon Diver Rig Seal</strong> (+4% Ward, +6% Aegis, -8% Underground Damage) &middot; <code>[COSMETIC, MASTERY]</code></td>
+              </tr>
+              <tr>
+                <td><strong>Abyssal Vanguard Diver</strong> (<code>LEGENDARY</code> &middot; 4&#9733;)</td>
+                <td>Burnished Gold &amp; <code>#00F0FF</code> Electric Cyan</td>
+                <td><code>22</code> Armor, <code>12</code> Toughness, <code>+0.40</code> KB, <code>+6 HP</code>, <code>+2.0 O&#x2082;</code></td>
+                <td>Ward <code>32%</code>, Bastion <code>19%</code>, Aegis <code>17%</code>, Thermal <code>17%</code></td>
+                <td><strong>Vanguard Diver Rig Seal</strong> (+6% Ward, +8% Thermal, +10% Vein Chain Surge) &middot; <code>[COSMETIC, COMBAT, MASTERY]</code></td>
+              </tr>
+              <tr>
+                <td><strong>Abyssal Apex Diver</strong> (<code>MASTERY</code> &middot; 5&#9733;)</td>
+                <td>Deep Crimson &amp; <code>#F0FF00</code> Yellow</td>
+                <td><code>24</code> Armor, <code>16</code> Toughness, <code>+0.50</code> KB, <code>+10 HP</code>, <code>+3.0 O&#x2082;</code></td>
+                <td>Ward <code>42%</code>, Bastion <code>25%</code>, Aegis <code>23%</code>, Thermal <code>23%</code>, Siphon <code>4%</code></td>
+                <td><strong>Apex Diver Rig Seal</strong> (+8% Ward, +10% Aegis, +10% Thermal, +12% Boss Slayer) &middot; <code>[COSMETIC, COMBAT, MASTERY, KEYSTONE]</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="wiki-sec" id="sec-abyssal-gear">
+        <h2>Abyssal Thruster Packs, Crystal Drills, Junk-Bots &amp; Exclusive Drops</h2>
+        <div class="grid-2">
+          <div class="box">
+            <h3>Offhand Astronaut Thruster Packs (<code>abyssal_pack_*_jetpack</code>)</h3>
+            <ul>
+              <li><strong>Unified Astronaut Thruster Packs:</strong> Three compact back-mounted tiers (<code>abyssal_pack_{epic,legendary,mastery}_jetpack</code>) swap between orange high-plume boost thrusters on ignition/takeoff and steady cruise fire mid-air (legacy <code>futuristic</code> wings retired).</li>
+              <li><strong>Altitude Ceilings &amp; Thermal Envelopes:</strong> <strong>Epic</strong> is capped at <strong>Y85</strong> (exceeding triggers rapid <em>pbew-bew</em> klaxon alarms, upward thrust cutoff, and fast overheat). <strong>Legendary</strong> reaches higher, but <strong>Y100&ndash;Y135+</strong> has reduced thermal resistance with escalating heat strain &amp; warning chirps. <strong>Mastery</strong> (<code>abyssal_pack_mastery_jetpack</code>) is fully insulated for Cavern Roof altitudes (<strong>20+ Roof crystals</strong> per thermal cycle) and supports <strong>Sonic Ascent</strong> (direct <strong>Shift + Right-Click</strong> without holding Space, blasting orange thrusters + shockwave rings to vault from street level to <strong>Y120</strong> for <code>120 ↯</code>, <code>5s</code> cooldown).</li>
+              <li><strong>Custom <code>heat_bar</code> ActionBar Telemetry &amp; Clean Labels:</strong> Jetpack Thermal Heat renders using the native chromatic segmented progressive bar glyphs directly inside the <strong>ActionBar</strong> (<code>EclipseHudService</code> resolves dynamic glyph advances cleanly without overflowing into a 2nd BossBar) alongside Title Case labels (Optimal, High Heat, Critical, Overheated, Sonic Ascent) and <code>↯</code> reserves, while Crystal Hitpoints stay separate in the top <strong>BossBar</strong>.</li>
+            </ul>
+          </div>
+          <div class="box">
+            <h3>2D Animated Drills, Lineless Centered Icons, Junk-Bots, Heist Gear &amp; Owner Drops</h3>
+            <ul>
+              <li><strong>Animated 2D Crystal Drills (<code>abyssal_*_drill</code>) &amp; Lineless Compact Gems:</strong> All 30 purity-graded crystal shards, Core Ingredients, and 6-frame animated Resonance Drills feature centered <code>32&times;32</code> cute retro pixel art with soft hue-matched shading (no black borders, no forced yellow bases), scaling crystal size/thickness cleanly from Impure to Pristine; admins can grant crystal gems via <code>/abyssal crystal give &lt;player&gt; &lt;gem|all&gt; [rarity] [amount]</code> (stored under <em>Ingredient &rarr; Common</em> in <code>/dceitems</code>).</li>
+              <li><strong>Open-Air Roof/Wall Drops &amp; Scale-Locked Crystals:</strong> Crystal blueprints include explicit <code>idle</code> <code>1.0&times;</code> scale locks so restarts never shrink ceiling/wall nodes, and shards spawned from <code>Roof</code> or <code>Wall</code> crystals automatically offset into open cavern air below or in front of the vein instead of wedging inside ceiling blocks.</li>
+              <li><strong>Rare 3&times; Umbrite Anomaly Surges &amp; Heist Props:</strong> Periodic <code>3&times;</code> Town <code>Umbrite</code> anomaly surges appear with chat alerts. Spaceport Heist gear includes the Gravity Gun (registered in <code>/dceitems</code> under Tools as <code>gravity_gun</code>, powered natively by <code>DCEssentials</code>'s tractor-beam pickup for mobs, <code>ModelEngine</code> cargo, and region-permitted world blocks as physics <code>FallingBlock</code>s, plus left-click kinetic punt and <code>13370005</code>/<code>13370006</code> model &amp; audio triggers) and Green, Orange, and Gray corrugated 3D Shipping Containers (<code>dc_slums:smuggler_container_*</code>).</li>
+              <li><strong>Abyssal Relic Detector (<code>metal_detector</code>) &amp; Ground Treasure Hunt:</strong> Registered under <code>/dceitems</code> (EPIC Tool, CMD <code>13370007</code>). Holding it across <code>islands / abyssal</code> caverns drives a directional ActionBar resonance radar with distance-scaled audio pings, reveals buried 3D cache markers within <code>16m</code>, and lets players unearth treasure chests (<code>/abyssal treasures</code>) yielding crystal shards plus a rare chance at Abyssal Refiner exports (<code>abyssal_alloy</code>, <code>core_tesseract</code>, <code>mnemic_core</code>).</li>
+              <li><strong>Aged Swiss Wedge (<code>swiss</code>) &amp; Black Market Door Scraps:</strong> Stocked by Slums Smugglers (<code>cheese_wedge</code> offer) and <code>/dceitems</code>; right-clicking roaming <code>slums_main</code> alley mice with a wedge feeds them (<code>+4 Street Trust</code>) in exchange for a live-trackable <strong>Black Market Door Scrap</strong> pointing directly to the active portal ship doorway.</li>
+              <li><strong>Dormant Abyssal Junk-Bots (Y 34&ndash;35):</strong> Powered-off Junk-Bots spawn cleanly past region/world spawn flags in clusters around town streets (<code>Y 34&ndash;35</code>) with crisp metallic copper-mechanism audio. Attacking one boots up the nearby <code>3&ndash;4</code> bot pack, dropping Refiner Terminal essentials (Wall/Roof shards, <code>abyssal_sump_stone</code>, <code>abyssal_alloy</code>).</li>
+              <li><strong>3-Minute User-Exclusive Drops &amp; Magnet (<code>abyssal_magnet</code>):</strong> Crystal shards, Junk-Bot loot, and mining/kill drops go directly to inventory (or drop on the ground locked exclusively to the owner for <strong>3 minutes</strong> before opening publicly), blocking pickup and magnet theft by other players.</li>
             </ul>
           </div>
         </div>

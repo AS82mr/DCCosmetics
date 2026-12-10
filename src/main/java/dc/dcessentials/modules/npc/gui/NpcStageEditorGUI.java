@@ -1,339 +1,267 @@
 package dc.dcessentials.modules.npc.gui;
 
 import dc.dccosmetics.DCCosmetics;
+import dc.dcessentials.core.gui.DceGui;
+import dc.dcessentials.core.gui.GemShopGuiFrame;
+import dc.dcessentials.core.gui.GuiHeadCatalog;
+import dc.dcessentials.core.util.ColorUtil;
+import dc.dcessentials.core.util.DCMessage;
 import dc.dcessentials.modules.npc.NpcRegistry;
+import dc.dcessentials.modules.npc.StoryArcRegistry;
 import dc.dcessentials.modules.npc.model.NpcCharacter;
 import dc.dcessentials.modules.npc.model.NpcStage;
-import dc.dcessentials.modules.npc.util.DragoncoteColor;
+import dc.dcessentials.modules.npc.model.StageActionType;
+import dc.dcessentials.modules.npc.model.StoryRewardBundle;
+import dc.dcessentials.modules.npc.model.StoryStep;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
+import java.util.function.Consumer;
 
 /**
- * 54-Slot Visual Quest Stage & Chapter Editor for Dragoncote NPCs.
- * Allows viewing all storyline chapters, configuring cash/XP rewards,
- * setting completion commands, testing dialogues, and adding new stages.
+ * 54-Slot Storyline Steps & Rewards List Editor for Dragoncote NPCs.
+ * Reads modular {@link StoryStep} definitions from {@link StoryArcRegistry} (with fallback to legacy stages).
  */
 public class NpcStageEditorGUI implements Listener {
+
+    private static final int[] GRID_SLOTS = {
+            10, 11, 12, 13, 14, 15,
+            19, 20, 21, 22, 23, 24,
+            28, 29, 30, 31, 32, 33,
+            37, 38, 39, 40, 41, 42
+    };
 
     private final NpcRegistry registry;
     private NpcEditorGUI npcEditorGUI;
     private NpcSingleStageGUI singleStageGUI;
 
-    private final Map<UUID, String> viewingChar = new HashMap<>();
-
     public NpcStageEditorGUI(NpcRegistry registry) {
         this.registry = registry;
     }
 
-    public void setNpcEditorGUI(NpcEditorGUI npcEditorGUI) {
-        this.npcEditorGUI = npcEditorGUI;
-    }
-
-    public void setSingleStageGUI(NpcSingleStageGUI singleStageGUI) {
-        this.singleStageGUI = singleStageGUI;
-    }
+    public void setNpcEditorGUI(NpcEditorGUI npcEditorGUI) { this.npcEditorGUI = npcEditorGUI; }
+    public void setSingleStageGUI(NpcSingleStageGUI singleStageGUI) { this.singleStageGUI = singleStageGUI; }
 
     public void open(Player player, String charId) {
+        if (player == null || !player.isOnline()) return;
         if (charId != null && charId.contains(":")) {
             charId = charId.split(":")[0];
         }
-        NpcCharacter c = registry.getCharacter(charId);
+        String cleanId = charId != null ? charId.trim().toLowerCase(Locale.ROOT) : "corvus";
+        DCCosmetics plugin = DCCosmetics.getInstance();
+        StoryArcRegistry arcReg = plugin != null ? plugin.getStoryArcRegistry() : null;
+        NpcCharacter c = arcReg != null ? arcReg.getCharacter(cleanId) : null;
+        if (c == null) c = registry.getCharacter(cleanId);
         if (c == null) {
-            player.sendMessage(DragoncoteColor.PREFIX_ERROR + "Character '" + charId + "' not found in registry.");
+            DCMessage.sendError(player, "Character &#FFFFFF" + cleanId + " &#FCA5A5not found.");
             return;
         }
+        StagesHolder holder = new StagesHolder(player, c, 0);
+        player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.8f, 1.2f);
+        GemShopGuiFrame.transition(player, holder.getInventory());
+    }
 
-        viewingChar.put(player.getUniqueId(), c.getId().toLowerCase());
-        Inventory inv = Bukkit.createInventory(null, 54, "§8[Stages] §d" + c.getShortName() + " §7(Chapters)");
+    private final class StagesHolder implements DceGui {
+        private final Player viewer;
+        private final NpcCharacter character;
+        private final Inventory inventory;
+        private final Map<Integer, Consumer<ClickType>> actions = new HashMap<>();
+        private int page;
 
-        // Background filler
-        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
-        ItemMeta pMeta = pane.getItemMeta();
-        if (pMeta != null) {
-            pMeta.setDisplayName("§7");
-            pane.setItemMeta(pMeta);
+        StagesHolder(Player viewer, NpcCharacter character, int page) {
+            this.viewer = viewer;
+            this.character = character;
+            this.page = Math.max(0, page);
+            String title = ColorUtil.colorize("&#1E293B&lStages &8| &#FBBF24&l" + character.getShortName());
+            this.inventory = Bukkit.createInventory(this, 54, title);
+            render();
         }
-        for (int i = 0; i < 54; i++) {
-            inv.setItem(i, pane);
-        }
 
-        // Slot 4: Character Header
-        ItemStack head = new ItemStack(c.getIcon() != null ? c.getIcon() : Material.PLAYER_HEAD);
-        ItemMeta hMeta = head.getItemMeta();
-        if (hMeta != null) {
-            hMeta.setDisplayName(DragoncoteColor.colorize(c.getHexColor() + "&l" + c.getShortName() + " &7- Storyline Stages"));
-            List<String> lore = new ArrayList<>();
-            lore.add("§8Unique ID: " + c.getId());
-            lore.add("§7Total Chapters: §e" + c.getStages().size());
-            lore.add("§7Faction: " + registry.getFactionHex(c.getFaction()) + c.getFaction().toUpperCase());
-            lore.add("§7District: §b" + (c.getZoneId() != null ? c.getZoneId().toUpperCase() : "GENERAL"));
-            lore.add("§f");
-            lore.add("§a◀ Click to return to Character Dossier Editor");
-            hMeta.setLore(lore);
-            head.setItemMeta(hMeta);
-        }
-        inv.setItem(4, head);
+        @Override
+        public @NotNull Inventory getInventory() { return inventory; }
 
-        // Stage Slots mapping (up to 21 visible stages in center rows)
-        int[] stageSlots = new int[]{
-                10, 11, 12, 13, 14, 15, 16,
-                19, 20, 21, 22, 23, 24, 25,
-                28, 29, 30, 31, 32, 33, 34
-        };
+        void render() {
+            actions.clear();
+            GemShopGuiFrame.applyChrome(inventory, -1, -1);
 
-        List<Integer> stageKeys = new ArrayList<>(c.getStages().keySet());
-        Collections.sort(stageKeys);
+            DCCosmetics plugin = DCCosmetics.getInstance();
+            StoryArcRegistry arcReg = plugin != null ? plugin.getStoryArcRegistry() : null;
+            List<StoryStep> storySteps = arcReg != null
+                    ? arcReg.getStepsForCharacter(character.getId())
+                    : Collections.emptyList();
 
-        int slotIdx = 0;
-        for (int stageNum : stageKeys) {
-            if (slotIdx >= stageSlots.length) break;
+            // Slot 0: Character Header (Click -> Back to Character Editor)
+            inventory.setItem(0, GemShopGuiFrame.createSimpleItem(
+                    character.getIcon() != null ? character.getIcon() : Material.PLAYER_HEAD,
+                    (character.getHexColor() != null ? character.getHexColor() : "&#84E2CD") + "&l" + character.getShortName(),
+                    List.of(" ",
+                            "&7┃ Story Steps: &#FBBF24" + storySteps.size(),
+                            "&7┃ District: &#38BDF8" + (character.getDistrict() != null ? character.getDistrict().getShortTitle() : "Sanctuary"),
+                            " ",
+                            "&#38BDF8» Click: Return to Character Editor"),
+                    false
+            ));
+            actions.put(0, click -> {
+                if (npcEditorGUI != null) npcEditorGUI.open(viewer, character.getId());
+            });
 
-            NpcStage stage = c.getStage(stageNum);
-            if (stage == null) continue;
+            if (!storySteps.isEmpty()) {
+                int maxPages = Math.max(1, (int) Math.ceil((double) storySteps.size() / GRID_SLOTS.length));
+                if (page >= maxPages) page = maxPages - 1;
+                int start = page * GRID_SLOTS.length;
 
-            ItemStack book = new ItemStack(stage.getIcon() != null ? stage.getIcon() : Material.WRITABLE_BOOK);
-            ItemMeta bMeta = book.getItemMeta();
-            if (bMeta != null) {
-                bMeta.setDisplayName("§e§lChapter " + stage.getStageNumber() + ": §f" + stage.getTitle());
-                List<String> lore = new ArrayList<>();
-                lore.add("§8Internal ID: " + c.getId() + ":" + stage.getStageNumber());
-                lore.add("§7Prerequisite: §e" + stage.getRequires());
-                lore.add("§7Objective: §f" + stage.getObjective());
-                if (stage.hasPhysicalAction()) {
-                    lore.add("§7World Task: §b" + stage.getActionType().getDisplayName() + " §8(" + stage.getActionTarget() + " x" + stage.getActionCount() + ")");
+                for (int i = 0; i < GRID_SLOTS.length && (start + i) < storySteps.size(); i++) {
+                    StoryStep st = storySteps.get(start + i);
+                    int slot = GRID_SLOTS[i];
+                    StoryRewardBundle rew = st.getRewards();
+
+                    List<String> lore = new ArrayList<>();
+                    lore.add(" ");
+                    lore.add("&7┃ Step ID: &#FFFFFF" + st.getStepId() + " &8(Arc: " + st.getArcId() + ")");
+                    lore.add("&7┃ Anchor: &#38BDF8" + st.getNpcAnchorId()
+                            + " &8-> &#C084FC" + st.getPostAction().name());
+                    if (!st.getRequiresStep().isBlank()) {
+                        lore.add("&7┃ Requires: &#FBBF24" + st.getRequiresStep());
+                    }
+                    if (!st.getRequiresAnySteps().isEmpty()) {
+                        lore.add("&7┃ Requires Any: &#FBBF24" + String.join(", ", st.getRequiresAnySteps()));
+                    }
+                    if (st.getActionType() != StageActionType.NONE) {
+                        lore.add("&7┃ Task: &#0CBF93" + st.getActionType().getDisplayName()
+                                + " &8(" + st.getActionTarget() + " x" + st.getActionCount() + ")");
+                    }
+                    if (!st.getObjective().isBlank()) {
+                        lore.add("&7┃ Objective: &#CBD5E1" + truncate(st.getObjective(), 44));
+                    }
+                    lore.add(" ");
+                    lore.add("&#FBBF24&lStage Rewards:");
+                    lore.add("  &7Cash: &#0CBF93$" + String.format("%.0f", rew.getCash())
+                            + " &8| &7Clearance XP: &#38BDF8+" + rew.getClearanceXp());
+                    if (rew.getChipsCount() > 0) {
+                        lore.add("  &7Chips: &#FDE047" + rew.getChipsCount() + "x $" + String.format("%.0f", rew.getChipDenomination()));
+                    }
+                    if (!rew.getDceItemId().isBlank()) {
+                        lore.add("  &7DCEItem: &#C084FC" + rew.getDceItemAmount() + "x " + rew.getDceItemId());
+                    }
+                    if (rew.getSkillXp() > 0 && !rew.getSkillTarget().isBlank()) {
+                        lore.add("  &7Skill XP: &#0CBF93+" + String.format("%.0f", rew.getSkillXp()) + " " + rew.getSkillTarget());
+                    }
+                    if (!rew.getCommands().isEmpty()) {
+                        lore.add("  &7Commands: &#F97316" + rew.getCommands().size() + " console cmd(s)");
+                    }
+                    if (!rew.getRepDeltas().isEmpty()) {
+                        lore.add("  &7Reputation: &#EC4899" + rew.getRepDeltas());
+                    }
+                    lore.add(" ");
+                    lore.add("&#0CBF93» Left-Click: Edit Rewards, Anchor & Tasks");
+                    lore.add("&#38BDF8» Shift+Left: Test Dialogue in Chat");
+
+                    inventory.setItem(slot, GemShopGuiFrame.createSimpleItem(
+                            st.getIcon() != null ? st.getIcon() : Material.WRITABLE_BOOK,
+                            "&#FBBF24&l#" + st.getStepIndex() + ": &#FFFFFF" + st.getTitle(),
+                            lore, false
+                    ));
+                    actions.put(slot, click -> {
+                        if (click == ClickType.SHIFT_LEFT) {
+                            viewer.closeInventory();
+                            viewer.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
+                            DCMessage.sendQuest(viewer, character.getFullName() + " &8[" + st.getStepId() + "]");
+                            for (String line : st.getDialogueLines()) {
+                                viewer.sendMessage(ColorUtil.colorize("  &#FFFFFF" + line));
+                            }
+                            if (!st.getCompletionLines().isEmpty()) {
+                                viewer.sendMessage(ColorUtil.colorize("  &#0CBF93Completion: &7" + String.join(" ", st.getCompletionLines())));
+                            }
+                            viewer.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
+                            viewer.playSound(viewer.getLocation(), Sound.BLOCK_NOTE_BLOCK_BELL, 0.9f, 1.2f);
+                        } else if (singleStageGUI != null) {
+                            singleStageGUI.openStoryStep(viewer, st.getStepId(), character.getId());
+                        }
+                    });
                 }
-                lore.add("§7Next Target: §b" + (stage.getNextCharacterId() != null ? stage.getNextCharacterId() : "Arc Finale"));
-                lore.add("§f");
-                lore.add("§6§lRewards & Economics:");
-                lore.add("  §7Cash: §a$" + String.format("%.2f", stage.getCashReward()));
-                lore.add("  §7Global XP: §b+50 XP");
-                lore.add("  §7Reward Item: §f" + (stage.getRewardItemName() != null ? stage.getRewardItemName() : "None"));
-                lore.add("  §7Command: §e/" + (stage.getExecutionCommand() != null ? stage.getExecutionCommand() : "none"));
-                lore.add("§f");
-                lore.add("§d§lDialogue Preview:");
-                lore.add("  §7\"§o" + truncate(stage.getDialogueLine(), 48) + "§7\"");
-                lore.add("§a§lCompletion Dialogue:");
-                lore.add("  §7\"§o" + truncate(stage.getCompletionLine(), 48) + "§7\"");
-                lore.add("§f");
-                lore.add("§e▶ Left-Click: §fOpen Deep Editor (Item Drop, Pathing, Warp)");
-                lore.add("§e▶ Shift + Left-Click: §fTest Play Dialogue in Chat");
-                lore.add("§c▶ Shift + Right-Click: §fDelete This Stage");
-                bMeta.setLore(lore);
-                book.setItemMeta(bMeta);
+
+                if (page > 0) {
+                    inventory.setItem(48, GemShopGuiFrame.createHead(GuiHeadCatalog.PREV_PAGE, "&#FBBF24« Prev Page", List.of(), false));
+                    actions.put(48, click -> { page--; GemShopGuiFrame.refreshInPlace(viewer, this, this::render); });
+                }
+                if (page + 1 < maxPages) {
+                    inventory.setItem(50, GemShopGuiFrame.createHead(GuiHeadCatalog.NEXT_PAGE, "&#FBBF24Next Page »", List.of(), false));
+                    actions.put(50, click -> { page++; GemShopGuiFrame.refreshInPlace(viewer, this, this::render); });
+                }
+            } else {
+                // Legacy fallback for custom legacy-only characters
+                NpcCharacter legacyChar = registry.getCharacter(character.getId());
+                if (legacyChar != null && !legacyChar.getStages().isEmpty()) {
+                    List<Integer> keys = new ArrayList<>(legacyChar.getStages().keySet());
+                    Collections.sort(keys);
+                    for (int i = 0; i < Math.min(keys.size(), GRID_SLOTS.length); i++) {
+                        NpcStage stage = legacyChar.getStage(keys.get(i));
+                        if (stage == null) continue;
+                        int slot = GRID_SLOTS[i];
+                        inventory.setItem(slot, GemShopGuiFrame.createSimpleItem(
+                                stage.getIcon() != null ? stage.getIcon() : Material.WRITABLE_BOOK,
+                                "&#FBBF24&lChapter " + stage.getStageNumber() + ": &#FFFFFF" + stage.getTitle(),
+                                List.of(" ", "&7Objective: &#CBD5E1" + stage.getObjective(),
+                                        "&7Cash: &#0CBF93$" + String.format("%.2f", stage.getCashReward()),
+                                        " ", "&#0CBF93» Click: Open Legacy Stage Editor"),
+                                false
+                        ));
+                        final int sNum = stage.getStageNumber();
+                        actions.put(slot, click -> {
+                            if (singleStageGUI != null) singleStageGUI.open(viewer, legacyChar.getId(), sNum);
+                        });
+                    }
+                } else {
+                    inventory.setItem(22, GemShopGuiFrame.createHead(
+                            GuiHeadCatalog.EMPTY_FILTER,
+                            "&#FBBF24No Story Steps Bound",
+                            List.of(" ", "&7" + character.getShortName() + " currently has no speaker",
+                                    "&7steps in plugins/DCEssentials/npc/arcs/*.yml."),
+                            false
+                    ));
+                }
             }
 
-            inv.setItem(stageSlots[slotIdx++], book);
-        }
+            // Bottom Rail
+            inventory.setItem(46, GemShopGuiFrame.createHead(
+                    GuiHeadCatalog.PREV_PAGE,
+                    "&#38BDF8◀ Back to Character Editor",
+                    List.of(" ", "&7Returns to " + character.getShortName() + "'s Editor."),
+                    false
+            ));
+            actions.put(46, click -> {
+                if (npcEditorGUI != null) npcEditorGUI.open(viewer, character.getId());
+                else viewer.closeInventory();
+            });
 
-        // Slot 40: Add Stage Button
-        ItemStack addBtn = new ItemStack(Material.EMERALD);
-        ItemMeta aMeta = addBtn.getItemMeta();
-        if (aMeta != null) {
-            aMeta.setDisplayName("§a§l[+] Add New Chapter Stage");
-            List<String> aLore = new ArrayList<>();
-            aLore.add("§7Click to append the next storyline chapter");
-            aLore.add("§7for §f" + c.getShortName() + "§7 with editable defaults.");
-            aMeta.setLore(aLore);
-            addBtn.setItemMeta(aMeta);
+            inventory.setItem(52, GemShopGuiFrame.createSimpleItem(Material.BARRIER, "&#EF4444✖ Close", List.of(), false));
+            actions.put(52, click -> viewer.closeInventory());
         }
-        inv.setItem(40, addBtn);
-
-        // Slot 45: Back Button
-        ItemStack backBtn = new ItemStack(Material.ARROW);
-        ItemMeta backMeta = backBtn.getItemMeta();
-        if (backMeta != null) {
-            backMeta.setDisplayName("§c§l◀ Back to Character Editor");
-            backBtn.setItemMeta(backMeta);
-        }
-        inv.setItem(45, backBtn);
-
-        // Slot 49: Command Help
-        ItemStack helpBtn = new ItemStack(Material.KNOWLEDGE_BOOK);
-        ItemMeta hlpMeta = helpBtn.getItemMeta();
-        if (hlpMeta != null) {
-            hlpMeta.setDisplayName("§e§l[✎] Edit Text & Commands");
-            List<String> hLore = new ArrayList<>();
-            loreCommandInfo(hLore, c.getId());
-            hlpMeta.setLore(hLore);
-            helpBtn.setItemMeta(hlpMeta);
-        }
-        inv.setItem(49, helpBtn);
-
-        // Slot 53: Save Button
-        ItemStack saveBtn = new ItemStack(Material.NETHER_STAR);
-        ItemMeta sMeta = saveBtn.getItemMeta();
-        if (sMeta != null) {
-            sMeta.setDisplayName("§6§lSave Stages to Disk");
-            List<String> sLore = new ArrayList<>();
-            sLore.add("§7Saves all stage configurations and rewards");
-            sLore.add("§7permanently to §fcustom_npc_stages.yml§7.");
-            sMeta.setLore(sLore);
-            saveBtn.setItemMeta(sMeta);
-        }
-        inv.setItem(53, saveBtn);
-
-        player.openInventory(inv);
-        player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 0.9f, 1.2f);
     }
 
-    private void loreCommandInfo(List<String> lore, String charId) {
-        lore.add("§7Commands to modify stage text directly:");
-        lore.add("§e/dcnpc setreward " + charId + " <ch> <$>");
-        lore.add("§e/dcnpc setcmd " + charId + " <ch> <command>");
-        lore.add("§e/dcnpc setitem " + charId + " <ch> <itemName>");
-        lore.add("§e/dcnpc settitle " + charId + " <ch> <title>");
-        lore.add("§e/dcnpc setobj " + charId + " <ch> <objective>");
-        lore.add("§e/dcnpc setdialogue " + charId + " <ch> <line>");
-        lore.add("§e/dcnpc setcomp " + charId + " <ch> <line>");
-        lore.add("§f");
-        lore.add("§a▶ Click to output command templates to chat");
-    }
-
-    private String truncate(String text, int max) {
+    private static String truncate(String text, int max) {
         if (text == null) return "None";
-        if (text.length() <= max) return text;
-        return text.substring(0, max - 3) + "...";
+        return text.length() <= max ? text : text.substring(0, max - 3) + "...";
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void onInventoryClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player)) return;
-        Player player = (Player) event.getWhoClicked();
-
-        String title = event.getView().getTitle();
-        if (!title.startsWith("§8[Stages]")) return;
-
+        if (!(event.getInventory().getHolder() instanceof StagesHolder holder)) return;
         event.setCancelled(true);
-        int slot = event.getRawSlot();
-        if (slot < 0 || slot >= 54) return;
-
-        String charId = viewingChar.get(player.getUniqueId());
-        if (charId == null) return;
-        NpcCharacter c = registry.getCharacter(charId);
-        if (c == null) return;
-
-        // Slot 4 or 45: Back to Character Dossier Editor
-        if (slot == 4 || slot == 45) {
-            if (npcEditorGUI != null) {
-                npcEditorGUI.open(player, charId);
-            } else {
-                player.closeInventory();
-            }
-            return;
-        }
-
-        // Slot 40: Add New Stage
-        if (slot == 40) {
-            int nextStageNum = c.getStages().keySet().stream().max(Integer::compareTo).orElse(0) + 1;
-            String req = (nextStageNum > 1) ? charId + ":" + (nextStageNum - 1) : "none";
-            NpcStage newStage = new NpcStage(
-                    charId, nextStageNum, "Chapter " + nextStageNum, req,
-                    "Complete directive for " + c.getShortName(),
-                    "Greetings Agent. We have an operational assignment for you.",
-                    "Directive accomplished. Here is your compensation.",
-                    "none", 1000.0, "Rebellion Supply Cache",
-                    "A standard Syndicate supply cache.", Material.CHEST, "none", false
-            );
-            c.addStage(newStage);
-            registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.6f);
-            player.sendMessage(DragoncoteColor.PREFIX_GENERAL + "Created §eChapter #" + nextStageNum + " §7for §f" + c.getShortName() + "§7!");
-            open(player, charId);
-            return;
-        }
-
-        // Slot 49: Output command templates to chat
-        if (slot == 49) {
-            player.closeInventory();
-            player.sendMessage("§8==================================================");
-            player.sendMessage(DragoncoteColor.PREFIX_INFO + "STAGE CUSTOMIZATION COMMANDS (" + c.getShortName().toUpperCase() + "):");
-            player.sendMessage("§e/dcnpc setreward " + charId + " 1 <amount> §7- Modify cash reward");
-            player.sendMessage("§e/dcnpc setcmd " + charId + " 1 <command> §7- Modify reward command");
-            player.sendMessage("§e/dcnpc setitem " + charId + " 1 <item_name> §7- Modify reward item title");
-            player.sendMessage("§e/dcnpc settitle " + charId + " 1 <title> §7- Modify chapter title");
-            player.sendMessage("§e/dcnpc setobj " + charId + " 1 <objective> §7- Modify quest objective");
-            player.sendMessage("§e/dcnpc setdialogue " + charId + " 1 <text> §7- Modify intro dialogue");
-            player.sendMessage("§e/dcnpc setcomp " + charId + " 1 <text> §7- Modify completion dialogue");
-            player.sendMessage("§8==================================================");
-            player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 1.0f, 1.2f);
-            return;
-        }
-
-        // Slot 53: Explicit Save
-        if (slot == 53) {
-            registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
-            player.sendMessage(DragoncoteColor.PREFIX_GENERAL + "Saved all custom stages to §fcustom_npc_stages.yml§7!");
-            return;
-        }
-
-        // Center Stage Slots Clicked
-        ItemStack clicked = event.getCurrentItem();
-        if (clicked == null || !clicked.hasItemMeta() || clicked.getType() == Material.GRAY_STAINED_GLASS_PANE) return;
-
-        List<String> lore = clicked.getItemMeta().getLore();
-        if (lore == null || lore.isEmpty()) return;
-
-        int stageNum = -1;
-        for (String line : lore) {
-            if (line.startsWith("§8Internal ID: ")) {
-                String sub = line.substring("§8Internal ID: ".length()).trim();
-                String[] parts = sub.split(":");
-                if (parts.length >= 2) {
-                    try {
-                        stageNum = Integer.parseInt(parts[1]);
-                    } catch (NumberFormatException ignored) {}
-                }
-                break;
-            }
-        }
-
-        if (stageNum == -1) return;
-        NpcStage stage = c.getStage(stageNum);
-        if (stage == null) return;
-
-        // Shift + Right-Click: Delete Stage
-        if (event.isShiftClick() && event.isRightClick()) {
-            c.removeStage(stageNum);
-            registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-            player.playSound(player.getLocation(), Sound.ENTITY_ITEM_BREAK, 1.0f, 1.0f);
-            player.sendMessage(DragoncoteColor.PREFIX_WARN + "Deleted Chapter #" + stageNum + " for " + c.getShortName() + ".");
-            open(player, charId);
-            return;
-        }
-
-        // Shift + Left-Click: Test Play Dialogue
-        if (event.isShiftClick() && event.isLeftClick()) {
-            player.closeInventory();
-            player.sendMessage(dc.dcessentials.core.util.ColorUtil.colorize("&8&m----------------------------------------"));
-            player.spigot().sendMessage(registry.getChatHeader(charId, player.getWorld().getName()));
-            player.sendMessage(dc.dcessentials.core.util.ColorUtil.colorize("  &#FFFFFF\"" + stage.getDialogueLine() + "\""));
-            player.sendMessage(dc.dcessentials.core.util.ColorUtil.colorize("  &#0CBF93Completion: &7\"" + stage.getCompletionLine() + "\""));
-            player.sendMessage(dc.dcessentials.core.util.ColorUtil.colorize("&8&m----------------------------------------"));
-            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BELL, 1.0f, 1.2f);
-            return;
-        }
-
-        // Normal Click: Open Deep Single Stage Editor
-        if (singleStageGUI != null) {
-            singleStageGUI.open(player, charId, stageNum);
-        } else {
-            player.sendMessage(DragoncoteColor.PREFIX_ERROR + "Single stage editor not initialized.");
-        }
-    }
-
-    @EventHandler
-    public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
-        viewingChar.remove(event.getPlayer().getUniqueId());
+        if (event.getRawSlot() < 0 || event.getRawSlot() >= 54) return;
+        Consumer<ClickType> action = holder.actions.get(event.getRawSlot());
+        if (action != null) action.accept(event.getClick());
     }
 }

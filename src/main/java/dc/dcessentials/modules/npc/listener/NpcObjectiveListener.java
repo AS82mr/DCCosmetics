@@ -74,6 +74,19 @@ public class NpcObjectiveListener implements Listener {
     }
 
     private void checkPeriodicObjectives(Player player) {
+        var router = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getStoryDialogueRouter() : null;
+        if (router != null) {
+            router.evaluatePassiveObjectives(player);
+            String blockType = player.getLocation().getBlock().getType().name();
+            if (blockType.contains("WATER") || blockType.contains("POWDER_SNOW")) {
+                router.recordObjectiveProgress(player, StageActionType.SUBMERGE_CRYO, "water_or_snow", 1);
+            }
+            var teleMgr = DCCosmetics.getInstance().getTeleportationManager();
+            if (teleMgr != null && teleMgr.getProfile(player).getTier() != KeystoneTier.NONE) {
+                router.recordObjectiveProgress(player, StageActionType.EQUIP_KEYSTONE, "any", 1);
+            }
+        }
+
         NpcStage stage = getPendingActivatedStage(player);
         if (stage == null) return;
         NpcCharacter c = registry.getCharacter(stage.getCharacterId());
@@ -111,6 +124,16 @@ public class NpcObjectiveListener implements Listener {
         Long last = interactDebounce.get(player.getUniqueId());
         if (last != null && (now - last) < 250L) return;
 
+        var router = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getStoryDialogueRouter() : null;
+        if (router != null) {
+            ItemStack hand = player.getInventory().getItemInMainHand();
+            if (KeystoneDetector.isEnergyCube(hand)) {
+                interactDebounce.put(player.getUniqueId(), now);
+                router.recordObjectiveProgress(player, StageActionType.CHARGE_KEYSTONE, "tesseract_cube", 1);
+            }
+            router.recordObjectiveProgress(player, StageActionType.INTERACT_BLOCK, block.getType().name(), 1);
+        }
+
         // Also handle CHARGE_KEYSTONE via Energy Cube right-click
         NpcStage stage = getPendingActivatedStage(player);
         if (stage == null) return;
@@ -140,11 +163,17 @@ public class NpcObjectiveListener implements Listener {
     public void onAirCubeUse(PlayerInteractEvent event) {
         if (event.getAction() != Action.RIGHT_CLICK_AIR) return;
         Player player = event.getPlayer();
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        if (KeystoneDetector.isEnergyCube(hand)) {
+            var router = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getStoryDialogueRouter() : null;
+            if (router != null) {
+                router.recordObjectiveProgress(player, StageActionType.CHARGE_KEYSTONE, "tesseract_cube", 1);
+            }
+        }
         NpcStage stage = getPendingActivatedStage(player);
         if (stage == null || stage.getActionType() != StageActionType.CHARGE_KEYSTONE) return;
         NpcCharacter c = registry.getCharacter(stage.getCharacterId());
         if (c == null) return;
-        ItemStack hand = player.getInventory().getItemInMainHand();
         if (KeystoneDetector.isEnergyCube(hand)) {
             dialogueEngine.advanceStageActionProgress(player, c, stage, 1);
         }
@@ -153,12 +182,16 @@ public class NpcObjectiveListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onDropItem(PlayerDropItemEvent event) {
         Player player = event.getPlayer();
+        ItemStack stack = event.getItemDrop().getItemStack();
+        var router = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getStoryDialogueRouter() : null;
+        if (router != null) {
+            router.recordObjectiveProgress(player, StageActionType.DROP_ITEM, stack.getType().name(), stack.getAmount());
+        }
         NpcStage stage = getPendingActivatedStage(player);
         if (stage == null || stage.getActionType() != StageActionType.DROP_ITEM) return;
         NpcCharacter c = registry.getCharacter(stage.getCharacterId());
         if (c == null) return;
 
-        ItemStack stack = event.getItemDrop().getItemStack();
         if (!matchesItemToken(stack, stage.getActionTarget())) return;
 
         Location anchor = dialogueEngine.resolveActionAnchorLocation(player, c, stage);
@@ -170,6 +203,10 @@ public class NpcObjectiveListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBreakBlock(BlockBreakEvent event) {
         Player player = event.getPlayer();
+        var router = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getStoryDialogueRouter() : null;
+        if (router != null) {
+            router.recordObjectiveProgress(player, StageActionType.BREAK_BLOCK, event.getBlock().getType().name(), 1);
+        }
         NpcStage stage = getPendingActivatedStage(player);
         if (stage == null || stage.getActionType() != StageActionType.BREAK_BLOCK) return;
         NpcCharacter c = registry.getCharacter(stage.getCharacterId());
@@ -186,12 +223,16 @@ public class NpcObjectiveListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onCraftItem(CraftItemEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
+        ItemStack result = event.getRecipe() != null ? event.getRecipe().getResult() : event.getCurrentItem();
+        var router = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getStoryDialogueRouter() : null;
+        if (router != null && result != null && result.getType() != Material.AIR) {
+            router.recordObjectiveProgress(player, StageActionType.CRAFT_ITEM, result.getType().name(), Math.max(1, result.getAmount()));
+        }
         NpcStage stage = getPendingActivatedStage(player);
         if (stage == null || stage.getActionType() != StageActionType.CRAFT_ITEM) return;
         NpcCharacter c = registry.getCharacter(stage.getCharacterId());
         if (c == null) return;
 
-        ItemStack result = event.getRecipe() != null ? event.getRecipe().getResult() : event.getCurrentItem();
         if (result == null || result.getType() == Material.AIR) return;
         if (!matchesItemToken(result, stage.getActionTarget())) return;
 
@@ -202,12 +243,17 @@ public class NpcObjectiveListener implements Listener {
     public void onMobSlay(EntityDeathEvent event) {
         Player killer = event.getEntity().getKiller();
         if (killer == null) return;
+        Entity dead = event.getEntity();
+        var router = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getStoryDialogueRouter() : null;
+        if (router != null && !(dead instanceof Player)) {
+            String hint = dead.getScoreboardTags().contains("emperor_boss") ? "emperor_boss" : dead.getType().name();
+            router.recordObjectiveProgress(killer, StageActionType.SLAY_MOB, hint, 1);
+        }
         NpcStage stage = getPendingActivatedStage(killer);
         if (stage == null || stage.getActionType() != StageActionType.SLAY_MOB) return;
         NpcCharacter c = registry.getCharacter(stage.getCharacterId());
         if (c == null) return;
 
-        Entity dead = event.getEntity();
         if (!matchesMobToken(dead, stage.getActionTarget())) return;
 
         if (stage.getActionRadius() > 0) {

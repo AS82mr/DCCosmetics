@@ -122,17 +122,17 @@ public class NpcTrackerGUI implements Listener {
             inv.setItem(slot++, item);
         }
 
-        // Bottom Bar
-        ItemStack wandItem = new ItemStack(Material.GOLDEN_HOE);
-        ItemMeta wandMeta = wandItem.getItemMeta();
-        if (wandMeta != null) {
-            wandMeta.setDisplayName("§6§l[★] Get Setup Wand");
+        // Redirect Level 1 setup button cleanly to the modern Placement Studio (replaces dead /dcnpc wand)
+        ItemStack studioItem = new ItemStack(Material.NETHER_STAR);
+        ItemMeta wMeta = studioItem.getItemMeta();
+        if (wMeta != null) {
+            wMeta.setDisplayName("§c§l◀ Back to NPC Studio");
             List<String> wLore = new ArrayList<>();
-            wLore.add("§7Click to receive the Administrator Setup Wand.");
-            wandMeta.setLore(wLore);
-            wandItem.setItemMeta(wandMeta);
+            wLore.add("§7Open the unified /dcnpc Setup Studio.");
+            wMeta.setLore(wLore);
+            studioItem.setItemMeta(wMeta);
         }
-        inv.setItem(45, wandItem);
+        inv.setItem(45, studioItem);
 
         ItemStack summary = new ItemStack(Material.NETHER_STAR);
         ItemMeta sumMeta = summary.getItemMeta();
@@ -256,11 +256,11 @@ public class NpcTrackerGUI implements Listener {
         }
 
         // Bottom Controls
-        // Slot 45: Back button
+        // Slot 45: Return cleanly to unified NPC Placement Studio (never dead legacy menus)
         ItemStack back = new ItemStack(Material.ARROW);
         ItemMeta bMeta = back.getItemMeta();
         if (bMeta != null) {
-            bMeta.setDisplayName("§c§l◀ Back to All Districts");
+            bMeta.setDisplayName("§c§l◀ Back to NPC Studio");
             back.setItemMeta(bMeta);
         }
         inv.setItem(45, back);
@@ -349,12 +349,12 @@ public class NpcTrackerGUI implements Listener {
             }
 
             if (slot == 45) {
-                if (!hasAdminPerm(player)) {
-                    DCMessage.sendError(player, "You do not have permission to equip the Setup Wand.");
-                    return;
+                var studio = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getNpcPlacementStudioGUI() : null;
+                if (studio != null) {
+                    studio.open(player);
+                } else {
+                    player.closeInventory();
                 }
-                player.closeInventory();
-                player.performCommand("dcnpc wand");
                 return;
             }
 
@@ -419,9 +419,14 @@ public class NpcTrackerGUI implements Listener {
             if (zoneId == null) return;
             NpcZone zone = zoneManager.getZone(zoneId);
 
-            // Slot 45: Back button
+            // Slot 45: Back cleanly into unified /dcnpc Setup Studio for this district
             if (slot == 45) {
-                open(player);
+                var studio = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getNpcPlacementStudioGUI() : null;
+                if (studio != null) {
+                    studio.openDistrictByZoneId(player, zoneId);
+                } else {
+                    player.closeInventory();
+                }
                 return;
             }
 

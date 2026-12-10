@@ -491,24 +491,25 @@ public class DcXpService implements Listener, CommandExecutor, TabCompleter {
         List<String> tips = new ArrayList<>();
         PlayerClearanceState st = getState(player.getUniqueId());
         var feats = st.getFeats();
+        String dcIcon = dc.dcessentials.modules.items.util.FontImageUtil.dcLogoTag();
 
         int gTier = feats.containsKey("guild_highest_tier") ? feats.get("guild_highest_tier").getBestValue() : 0;
         if (gTier < 1) {
-            tips.add("Join or form a Guild (+25 DC XP per Guild Tier watermark)");
+            tips.add("Join or form a Guild (+25 " + dcIcon + " &7XP per Guild Tier watermark)");
         }
         var tpMgr = plugin.getTeleportationManager();
         if (tpMgr != null && tpMgr.getProfile(player).getTier() == KeystoneTier.NONE) {
-            tips.add("Attune a Temporal Keystone (+60 DC XP per Keystone tier)");
+            tips.add("Attune a Temporal Keystone (+60 " + dcIcon + " &7XP per Keystone tier)");
         }
         int skLvl = AdaptHook.getTotalSkillLevel(player);
-        tips.add("Train lowest Skills (Currently Total Lv." + skLvl + " | +4 DC XP per level)");
+        tips.add("Train lowest Skills (Currently Total Lv." + skLvl + " | +4 " + dcIcon + " &7XP per level)");
         int questIdx = plugin.getDatabaseManager() != null ? plugin.getDatabaseManager().getQuestIndex(player.getUniqueId()) : 1;
         if (questIdx <= 25) {
-            tips.add("Continue /timeline Storyline Chapter " + questIdx + "/25 (+40 DC XP each)");
+            tips.add("Continue /timeline Storyline Chapter " + questIdx + "/25 (+40 " + dcIcon + " &7XP each)");
         }
         var vs = plugin.getVaultService();
         if (vs != null && !vs.isAtCap(player)) {
-            tips.add("Unlock Storage Vaults via Vouchers or Lv.50 milestones (+15 DC XP each)");
+            tips.add("Unlock Storage Vaults via Vouchers or Lv.50 milestones (+15 " + dcIcon + " &7XP each)");
         }
         if (tips.size() > 3) {
             return tips.subList(0, 3);

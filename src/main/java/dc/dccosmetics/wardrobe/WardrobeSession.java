@@ -57,6 +57,7 @@ public class WardrobeSession {
     private org.bukkit.inventory.ItemStack savedOffHand = null;
     private int savedHeldSlot = 0;
     private volatile boolean inTpPreview = false;
+    private String activeWorldUiId = null;
 
     public WardrobeSession(WardrobeManager manager, Player player, Location previousLocation) {
         this.manager = manager;
@@ -68,7 +69,7 @@ public class WardrobeSession {
             this.categoriesList = new ArrayList<>(manager.getEnabledCategories());
             this.selectedCategory = this.categoriesList.get(0).toLowerCase();
         } else {
-            this.categoriesList = new ArrayList<>(Arrays.asList("Head", "Chest", "Boots"));
+            this.categoriesList = new ArrayList<>(Arrays.asList("Head", "Chest", "Leggings", "Boots", "Teleport"));
             this.selectedCategory = "head";
         }
     }
@@ -145,6 +146,9 @@ public class WardrobeSession {
 
     public boolean isInTpPreview() { return inTpPreview; }
     public void setInTpPreview(boolean inTpPreview) { this.inTpPreview = inTpPreview; }
+
+    public String getActiveWorldUiId() { return activeWorldUiId; }
+    public void setActiveWorldUiId(String activeWorldUiId) { this.activeWorldUiId = activeWorldUiId; }
 
     public String getPreviewingTeleportId() { return previewingTeleportId; }
     public void setPreviewingTeleportId(String previewingTeleportId) { this.previewingTeleportId = previewingTeleportId; }

@@ -235,21 +235,17 @@ public class DecorationEditorGUI implements Listener {
         }
         if (slot == 25) {
             Location anchor = deco.getAnchorLocation();
-            NPC live = decorationManager.findInstanceInWorld(decoId, player.getWorld().getName());
-            Location base = (live != null && live.isSpawned() && live.getEntity() != null) ? live.getEntity().getLocation() : anchor;
-            if (base != null) {
+            if (anchor != null) {
                 float yaw;
                 if (event.isShiftClick()) {
-                    double dx = player.getLocation().getX() - base.getX();
-                    double dz = player.getLocation().getZ() - base.getZ();
+                    double dx = player.getLocation().getX() - anchor.getX();
+                    double dz = player.getLocation().getZ() - anchor.getZ();
                     yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
                 } else {
-                    yaw = base.getYaw() + (event.isRightClick() ? -15.0f : 15.0f);
+                    yaw = anchor.getYaw() + (event.isRightClick() ? -15.0f : 15.0f);
                 }
-                if (anchor != null) {
-                    anchor.setYaw(yaw);
-                    deco.setAnchorLocation(anchor);
-                }
+                anchor.setYaw(yaw);
+                deco.setAnchorLocation(anchor);
                 decorationManager.save();
                 decorationManager.syncDecorationInstances(deco);
                 open(player, decoId);

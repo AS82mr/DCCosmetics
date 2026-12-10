@@ -19,6 +19,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemFlag;
@@ -221,7 +222,7 @@ public class PetMenuGUI implements InventoryHolder {
         }
         lore.add("");
         lore.add("&8Allies Immune to AoE: &e" + data.getAllies().size());
-        lore.add("&8Tip: Shift + Right-Click a player to toggle Ally");
+        lore.add("&8Note: Sneak + Use on a player to toggle Ally");
 
         return menuBtn(Material.BOOK, "<#0CBF93>Companion Summary", "info", lore);
     }
@@ -364,10 +365,24 @@ public class PetMenuGUI implements InventoryHolder {
         }
 
         @EventHandler
+        public void onDrag(InventoryDragEvent event) {
+            if (!(event.getView().getTopInventory().getHolder() instanceof PetMenuGUI)) return;
+            int topSize = event.getView().getTopInventory().getSize();
+            for (int rawSlot : event.getRawSlots()) {
+                if (rawSlot < topSize) {
+                    event.setCancelled(true);
+                    return;
+                }
+            }
+        }
+
+        @EventHandler
         public void onClick(InventoryClickEvent event) {
             if (!(event.getInventory().getHolder() instanceof PetMenuGUI gui)) return;
             event.setCancelled(true);
             if (!(event.getWhoClicked() instanceof Player clicker)) return;
+            int rawSlot = event.getRawSlot();
+            if (rawSlot < 0 || rawSlot >= event.getView().getTopInventory().getSize()) return;
 
             ItemStack clicked = event.getCurrentItem();
             if (clicked == null || clicked.getType().isAir() || !clicked.hasItemMeta()) return;

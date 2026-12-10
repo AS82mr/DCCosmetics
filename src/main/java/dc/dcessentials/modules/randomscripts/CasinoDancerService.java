@@ -1496,7 +1496,7 @@ public class CasinoDancerService implements Listener {
                 }
 
                 if (dancer.crouchPhaseTicks == 3 && dancer.npc.getEntity() instanceof Player np) {
-                    try { PlayerAnimation.ARM_SWING.play(np); } catch (Throwable ignored) {}
+                    try { np.swingMainHand(); } catch (Throwable ignored) {}
                 }
 
                 if (dancer.crouchPhaseTicks >= 5 && !dancer.chipPickedUpInCrouch) {
@@ -1591,9 +1591,9 @@ public class CasinoDancerService implements Listener {
 
                 if (dancer.npc.getEntity() instanceof Player np) {
                     if (dancer.animTick % 5L == 0L) {
-                        try { PlayerAnimation.ARM_SWING.play(np); } catch (Throwable ignored) {}
+                        try { np.swingMainHand(); } catch (Throwable ignored) {}
                     } else if (dancer.animTick % 5L == 2L) {
-                        try { PlayerAnimation.ARM_SWING_OFFHAND.play(np); } catch (Throwable ignored) {}
+                        try { np.swingOffHand(); } catch (Throwable ignored) {}
                     }
                 }
                 if (dancer.animTick % 4L == 0L) {
@@ -1631,8 +1631,8 @@ public class CasinoDancerService implements Listener {
                 setDancerCrouching(dancer, dip);
                 if ((beatTick == 4 || beatTick == 20) && dancer.npc.getEntity() instanceof Player np) {
                     try {
-                        if (beatTick == 4) PlayerAnimation.ARM_SWING.play(np);
-                        else PlayerAnimation.ARM_SWING_OFFHAND.play(np);
+                        if (beatTick == 4) np.swingMainHand();
+                        else np.swingOffHand();
                     } catch (Throwable ignored) {}
                 }
 
@@ -1681,8 +1681,8 @@ public class CasinoDancerService implements Listener {
                 setDancerCrouching(dancer, midPause);
                 if (dancer.animTick % 7L == 0L && dancer.npc.getEntity() instanceof Player np) {
                     try {
-                        if ((dancer.animTick / 7L) % 2L == 0L) PlayerAnimation.ARM_SWING.play(np);
-                        else PlayerAnimation.ARM_SWING_OFFHAND.play(np);
+                        if ((dancer.animTick / 7L) % 2L == 0L) np.swingMainHand();
+                        else np.swingOffHand();
                     } catch (Throwable ignored) {}
                 }
 
@@ -1729,7 +1729,7 @@ public class CasinoDancerService implements Listener {
                     // Blow a sparkling kiss straight toward guest at apex midpoint!
                     if (dancer.animTick % 30L == 10L) {
                         if (dancer.npc.getEntity() instanceof Player np) {
-                            try { PlayerAnimation.ARM_SWING_OFFHAND.play(np); } catch (Throwable ignored) {}
+                            try { np.swingOffHand(); } catch (Throwable ignored) {}
                         }
                         spawnBlownKissTrail(w, curSpot.clone().add(0, 1.55, 0), nearbyGuest.getEyeLocation());
                     }
@@ -1813,7 +1813,7 @@ public class CasinoDancerService implements Listener {
                 boolean curtsy = stateElapsed > 450L && stateElapsed < 900L;
                 setDancerCrouching(dancer, curtsy);
                 if (stateElapsed > 350L && stateElapsed < 420L && dancer.npc.getEntity() instanceof Player np) {
-                    try { PlayerAnimation.ARM_SWING_OFFHAND.play(np); } catch (Throwable ignored) {}
+                    try { np.swingOffHand(); } catch (Throwable ignored) {}
                 }
 
                 if (dancer.syncPartnerKey != null) {
@@ -1898,8 +1898,8 @@ public class CasinoDancerService implements Listener {
 
                 if (dancer.animTick % 9L == 0L && dancer.npc.getEntity() instanceof Player np) {
                     try {
-                        if ((dancer.animTick / 9L) % 2L == 0L) PlayerAnimation.ARM_SWING.play(np);
-                        else PlayerAnimation.ARM_SWING_OFFHAND.play(np);
+                        if ((dancer.animTick / 9L) % 2L == 0L) np.swingMainHand();
+                        else np.swingOffHand();
                     } catch (Throwable ignored) {}
                 }
                 if (dancer.animTick % 3L == 0L) {
@@ -2042,7 +2042,7 @@ public class CasinoDancerService implements Listener {
                             spawnStyleSparkle(w, st.getStyle(), curSpot.clone().add(0, 0.55, 0));
                         }
                         if (dancer.animTick % 10L == 0L && dancer.npc.getEntity() instanceof Player np) {
-                            try { PlayerAnimation.ARM_SWING_OFFHAND.play(np); } catch (Throwable ignored) {}
+                            try { np.swingOffHand(); } catch (Throwable ignored) {}
                         }
                     }
                     case TRIO_FINALE -> {
@@ -2060,7 +2060,7 @@ public class CasinoDancerService implements Listener {
                             spawnStyleSparkle(w, st.getStyle(), curSpot.clone().add(0, 0.6, 0));
                         }
                         if (dancer.animTick % 10L == 0L && dancer.npc.getEntity() instanceof Player np) {
-                            try { PlayerAnimation.ARM_SWING.play(np); } catch (Throwable ignored) {}
+                            try { np.swingMainHand(); } catch (Throwable ignored) {}
                         }
                     }
                 }
@@ -2091,14 +2091,19 @@ public class CasinoDancerService implements Listener {
                 }
                 double distOutSq = horizontalDistSq(npcLoc, outTarget);
                 double distMidSq = horizontalDistSq(npcLoc, dancer.doorMidpoint);
-                if (distOutSq <= 2.25 || distMidSq <= 5.0 || stateElapsed > 10_000L) {
+                if (butlerService != null && dancer.doorStationId != null && !dancer.holdingDoorOpen
+                        && (distOutSq <= 9.0 || distMidSq <= 10.5)) {
+                    butlerService.acquireDancerDoorOpen(dancer.doorStationId, dancer.doorHolderKey);
+                    dancer.holdingDoorOpen = true;
+                }
+                if (distOutSq <= 2.25 || distMidSq <= 5.0 || stateElapsed > 6_000L) {
                     if (butlerService != null && dancer.doorStationId != null && !dancer.holdingDoorOpen) {
                         butlerService.acquireDancerDoorOpen(dancer.doorStationId, dancer.doorHolderKey);
                         dancer.holdingDoorOpen = true;
                     }
                     dancer.state = ChoreoState.DOOR_ENTERING_BACKSTAGE;
                     dancer.stateEnteredAtMs = now;
-                    dancer.stateDurationMs = 6000L;
+                    dancer.stateDurationMs = 4000L;
                     dancer.lastNavProgressAtMs = now;
                     dancer.lastNavProgressLoc = npcLoc.clone();
                     dancer.npc.getNavigator().setTarget(dancer.doorSpawnSpot);
@@ -2106,7 +2111,7 @@ public class CasinoDancerService implements Listener {
                     if (!dancer.npc.getNavigator().isNavigating()) {
                         dancer.npc.getNavigator().setTarget(outTarget);
                     }
-                    nudgeDancerWalkIfStalled(dancer, outTarget, now, 1200L);
+                    nudgeDancerWalkIfStalled(dancer, outTarget, now, 850L);
                 }
                 syncOverheadHolo(dancer, npcLoc, now);
                 return;
@@ -2124,14 +2129,14 @@ public class CasinoDancerService implements Listener {
                 double inwardProg = -((npcLoc.getX() - dancer.doorMidpoint.getX()) * dancer.doorOutDir.getX()
                         + (npcLoc.getZ() - dancer.doorMidpoint.getZ()) * dancer.doorOutDir.getZ());
                 double distSpawnSq = horizontalDistSq(npcLoc, dancer.doorSpawnSpot);
-                if (inwardProg >= 1.15 || distSpawnSq <= 2.25 || stateElapsed > 5500L) {
+                if (inwardProg >= 0.85 || distSpawnSq <= 2.25 || stateElapsed > 4000L) {
                     finalizeOutgoingDoorSwap(dancer);
                     return;
                 }
                 if (!dancer.npc.getNavigator().isNavigating()) {
                     dancer.npc.getNavigator().setTarget(dancer.doorSpawnSpot);
                 }
-                nudgeDancerWalkIfStalled(dancer, dancer.doorSpawnSpot, now, 1400L);
+                nudgeDancerWalkIfStalled(dancer, dancer.doorSpawnSpot, now, 750L);
                 syncOverheadHolo(dancer, npcLoc, now);
                 return;
             }
@@ -2654,6 +2659,10 @@ public class CasinoDancerService implements Listener {
             for (DancerPoleTipRecord pr : poleRecords) {
                 db.saveDancerPoleTipRecord(pr, false);
             }
+        }
+        if (plugin.getStoryDialogueRouter() != null) {
+            plugin.getStoryDialogueRouter().recordObjectiveProgress(
+                    player, dc.dcessentials.modules.npc.model.StageActionType.CASINO_TIP_OR_PLAY, "club_performer_or_bell", 1);
         }
     }
 

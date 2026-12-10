@@ -314,8 +314,8 @@ public class KeystoneProfile {
     }
 
     public String getStability() {
-        if (overloaded || heat >= 100) return "&4&lOVERLOADED";
-        return heat >= 80 ? "&cUNSTABLE" : "&aSTABLE";
+        if (overloaded || heat >= 100) return "&4Overloaded";
+        return heat >= 80 ? "&cUnstable" : "&aOptimal";
     }
 
     public long getNewbieShieldUntil() { return newbieShieldUntil; }

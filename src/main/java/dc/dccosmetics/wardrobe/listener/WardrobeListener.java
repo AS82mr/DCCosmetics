@@ -91,6 +91,9 @@ public class WardrobeListener implements Listener {
     @EventHandler
     public void onInventoryOpen(InventoryOpenEvent event) {
         if (event.getPlayer() instanceof Player player && manager.isInWardrobe(player)) {
+            if (event.getInventory().getHolder() instanceof dc.dccosmetics.wardrobe.gui.WardrobeStudioGUI.StudioHolder) {
+                return;
+            }
             event.setCancelled(true);
         }
     }
@@ -98,6 +101,9 @@ public class WardrobeListener implements Listener {
     @EventHandler
     public void onInventoryClick(org.bukkit.event.inventory.InventoryClickEvent event) {
         if (event.getWhoClicked() instanceof Player player && manager.isInWardrobe(player)) {
+            if (event.getView().getTopInventory().getHolder() instanceof dc.dccosmetics.wardrobe.gui.WardrobeStudioGUI.StudioHolder) {
+                return;
+            }
             event.setCancelled(true);
         }
     }
@@ -121,6 +127,12 @@ public class WardrobeListener implements Listener {
         Player player = event.getPlayer();
         if (!manager.isInWardrobe(player)) return;
         event.setCancelled(true);
+        var act = event.getAction();
+        if (act == org.bukkit.event.block.Action.LEFT_CLICK_AIR || act == org.bukkit.event.block.Action.LEFT_CLICK_BLOCK) {
+            manager.handleConfirmNavigation(player);
+        } else if (act == org.bukkit.event.block.Action.RIGHT_CLICK_AIR || act == org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK) {
+            manager.handleBackNavigation(player);
+        }
     }
 
     @EventHandler

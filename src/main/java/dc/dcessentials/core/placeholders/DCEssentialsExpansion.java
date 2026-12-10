@@ -455,6 +455,30 @@ public class DCEssentialsExpansion extends PlaceholderExpansion {
                 return ColorUtil.colorize(b != null ? ("&#FBBF24" + b.getGuildName() + " &8(Lv." + b.getCoreLevel() + ")") : "&7Standard Claim");
             }
 
+            case "balance":
+            case "money":
+                return MetricDeltaTracker.formatCurrentBalance(player, false);
+
+            case "balance_raw":
+            case "money_raw":
+                return MetricDeltaTracker.formatCurrentBalance(player, true);
+
+            case "balance_dynamic":
+            case "money_dynamic":
+                return MetricDeltaTracker.trackCurrency(player);
+
+            case "tesseract_dynamic":
+            case "keystone_energy_dynamic":
+                return MetricDeltaTracker.trackInt(player.getUniqueId(), "tesseract", profile.getEnergy(), false);
+
+            case "heat_dynamic":
+            case "keystone_heat_dynamic":
+                return MetricDeltaTracker.trackInt(player.getUniqueId(), "heat", profile.getHeat(), true);
+
+            case "microcharges_dynamic":
+            case "keystone_micro_dynamic":
+                return MetricDeltaTracker.trackInt(player.getUniqueId(), "microcharges", profile.getMicro(), false);
+
             default:
                 break;
         }
@@ -597,6 +621,13 @@ public class DCEssentialsExpansion extends PlaceholderExpansion {
         // ====================================================================
         if (pLower.startsWith("pet_")) {
             return getPetPlaceholder(player, pLower.substring(4));
+        }
+
+        // ====================================================================
+        // LowerCity Slums & Port Heist Placeholders (%dragoncote_slums_*%)
+        // ====================================================================
+        if (pLower.startsWith("slums_")) {
+            return getSlumsPlaceholder(player, pLower.substring(6));
         }
 
         // ====================================================================
@@ -976,5 +1007,33 @@ public class DCEssentialsExpansion extends PlaceholderExpansion {
             return Character.toUpperCase(targetId.charAt(0)) + targetId.substring(1);
         }
         return "Corvus";
+    }
+
+    private String getSlumsPlaceholder(Player player, String sub) {
+        var rsm = DCCosmetics.getInstance().getRandomScriptsManager();
+        if (rsm == null) return "";
+        var ai = rsm.getSlumsAiService();
+        var world = rsm.getSlumsWorldService();
+        var ops = rsm.getSlumsOperationsService();
+        return switch (sub) {
+            case "trust_score" -> ai != null ? String.valueOf(ai.getTrustStore().getScore(player.getUniqueId())) : "0";
+            case "trust_tier" -> ai != null ? ai.getTrustStore().getTier(player.getUniqueId()).displayName() : "Outsider";
+            case "trust_badge" -> {
+                if (ai == null) yield "&7Outsider";
+                var tier = ai.getTrustStore().getTier(player.getUniqueId());
+                yield dc.dcessentials.core.util.ColorUtil.colorize(tier.hexColor() + tier.displayName());
+            }
+            case "march_active" -> (ai != null && ai.isMarchThreatActive()) ? "true" : "false";
+            case "contract_state" -> ops != null ? ops.getContractStateLabel(player.getUniqueId()) : "NONE";
+            case "portal_hint" -> {
+                if (ai == null || world == null) yield "&7Unknown";
+                if (ai.getTrustStore().getScore(player.getUniqueId()) < 80) {
+                    yield "&8Requires Syndicate Blood Trust (80+)";
+                }
+                var link = world.getActivePortalLink();
+                yield link != null ? link.landmarkHint() : "&7No active frequency";
+            }
+            default -> "";
+        };
     }
 }

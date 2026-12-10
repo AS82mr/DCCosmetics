@@ -14,7 +14,7 @@ import java.util.List;
 
 public class DCEssentialsTabCompleter implements TabCompleter {
 
-    private static final List<String> ROOT_SUBS = Arrays.asList("status", "gui", "reload", "items", "forge", "editor", "import", "tester", "curator", "give", "update", "unbind", "givexp", "grantvault", "rngeditor", "pityeditor", "level", "selectdrop", "loot", "event", "events", "calendar", "emperor");
+    private static final List<String> ROOT_SUBS = Arrays.asList("status", "gui", "reload", "items", "forge", "editor", "import", "tester", "curator", "give", "update", "unbind", "givexp", "grantvault", "rngeditor", "pityeditor", "level", "selectdrop", "loot", "event", "events", "calendar", "emperor", "diag");
     private static final List<String> XP_AMOUNTS = Arrays.asList("10", "25", "50", "100", "250", "500", "1000");
     private static final List<String> CATEGORIES = Arrays.asList(
             "general", "overworld", "nether", "end", "bosses", "lowercity", "survival_custom", "casino", "mining", "farming", "fishing"
@@ -41,6 +41,11 @@ public class DCEssentialsTabCompleter implements TabCompleter {
             if (em != null) {
                 return new EventTabCompleter(em).onTabComplete(sender, command, alias, java.util.Arrays.copyOfRange(args, 1, args.length));
             }
+        }
+
+        if (args[0].equalsIgnoreCase("diag") || args[0].equalsIgnoreCase("diagnostics")
+                || args[0].equalsIgnoreCase("crawler") || args[0].equalsIgnoreCase("radar")) {
+            return dc.dcessentials.modules.diagnostics.DiagnosticsCommand.tabComplete(args);
         }
 
         if (args[0].equalsIgnoreCase("loot") && sender.hasPermission("dcessentials.admin")) {

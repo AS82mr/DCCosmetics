@@ -128,7 +128,7 @@ public class CitizensNpcListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onNPCSpawn(net.citizensnpcs.api.event.NPCSpawnEvent event) {
         NPC npc = event.getNPC();
-        if (npc.data().has("temp_walker")) return;
+        if (isNonStorylineManagedNpc(npc)) return;
         if (event.getLocation() == null || event.getLocation().getWorld() == null) return;
         String worldName = event.getLocation().getWorld().getName();
 
@@ -139,17 +139,8 @@ public class CitizensNpcListener implements Listener {
         }
         lastSpawnProcessed.put(npc.getId(), now);
 
-        // Decoration NPC spawn refresh
-        if (npc.data().has("dcnpc_deco_id") && DCCosmetics.getInstance().getDecorationManager() != null) {
-            String decoId = npc.data().get("dcnpc_deco_id").toString();
-            dc.dcessentials.modules.npc.model.DecorationNpc deco = DCCosmetics.getInstance().getDecorationManager().getDecoration(decoId);
-            if (deco != null) {
-                Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> {
-                    if (npc.isSpawned() && npc.getEntity() != null) {
-                        DCCosmetics.getInstance().getDecorationManager().applyDecorationVisuals(npc, deco, worldName);
-                    }
-                }, 1L);
-            }
+        // Decoration NPC spawn refresh (managed via PhoenixNPCs now)
+        if (npc.data().has("dcnpc_deco_id")) {
             return;
         }
 
@@ -189,13 +180,10 @@ public class CitizensNpcListener implements Listener {
             if (CitizensAPI.getPlugin() != null && CitizensAPI.hasImplementation() && CitizensAPI.getNPCRegistry() != null) {
                 for (NPC npc : CitizensAPI.getNPCRegistry()) {
                     if (npc.isSpawned() && npc.getEntity() != null && npc.getEntity().getWorld().equals(toWorld)) {
-                        if (npc.data().has("dcnpc_deco_id") && DCCosmetics.getInstance().getDecorationManager() != null) {
-                            dc.dcessentials.modules.npc.model.DecorationNpc deco =
-                                    DCCosmetics.getInstance().getDecorationManager().getDecoration(npc.data().get("dcnpc_deco_id").toString());
-                            if (deco != null) {
-                                DCCosmetics.getInstance().getDecorationManager().applyDecorationVisuals(npc, deco, toWorld.getName());
-                            }
+                        if (npc.data().has("dcnpc_deco_id")) {
+                            continue;
                         } else {
+                            if (isNonStorylineManagedNpc(npc)) continue;
                             String charId = matchCharId(npc);
                             NpcCharacter c = (charId != null) ? registry.getCharacter(charId) : null;
                             if (c != null) {
@@ -263,8 +251,27 @@ public class CitizensNpcListener implements Listener {
         } catch (Throwable ignored) {}
     }
 
+    /**
+     * Returns true if this Citizens NPC is an autonomous ambient AI walker, guard,
+     * club patron, smuggler, bounty hunter, or decoration NPC rather than a canon storyline DCNPC.
+     */
+    public static boolean isNonStorylineManagedNpc(NPC npc) {
+        if (npc == null) return true;
+        return npc.data().has("temp_walker")
+                || npc.data().has("dcnpc_deco_id")
+                || npc.data().has("dce_slums_ai_actor")
+                || npc.data().has("dce_slums_patrol_guard")
+                || npc.data().has("dce_slums_port_ai_actor")
+                || npc.data().has("dce_slums_port_sentinel")
+                || npc.data().has("dce_club_ai_patron")
+                || npc.data().has("dce_club_ai_bouncer")
+                || npc.data().has("dce_club_ai_dj")
+                || npc.data().has("dce_smuggler_npc")
+                || npc.data().has("dce_bounty_npc");
+    }
+
     private String matchCharId(NPC npc) {
-        if (npc == null) return null;
+        if (npc == null || isNonStorylineManagedNpc(npc)) return null;
 
         if (npc.data().has("dcnpc_id")) {
             String raw = npc.data().get("dcnpc_id").toString().toLowerCase();
@@ -272,11 +279,10 @@ public class CitizensNpcListener implements Listener {
         }
 
         String npcName = org.bukkit.ChatColor.stripColor(npc.getName());
+        if (npcName == null || npcName.isBlank()) return null;
+        String trimmed = npcName.trim();
         for (NpcCharacter c : registry.getAllCharacters()) {
-            if (c.getShortName().equalsIgnoreCase(npcName) ||
-                c.getId().equalsIgnoreCase(npcName) ||
-                npcName.toLowerCase().contains(c.getShortName().toLowerCase()) ||
-                npcName.toLowerCase().contains(c.getId().toLowerCase())) {
+            if (c.getShortName().equalsIgnoreCase(trimmed) || c.getId().equalsIgnoreCase(trimmed)) {
                 return c.getId();
             }
         }

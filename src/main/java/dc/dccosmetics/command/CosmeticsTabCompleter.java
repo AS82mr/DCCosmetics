@@ -23,6 +23,7 @@ public class CosmeticsTabCompleter implements TabCompleter {
                 completions.add("reload");
                 completions.add("sculpt");
                 completions.add("import");
+                completions.add("engine");
                 completions.add("debugnode");
                 completions.add("debugbb");
                 completions.add("debugboots");
@@ -62,7 +63,7 @@ public class CosmeticsTabCompleter implements TabCompleter {
                 for (org.bukkit.entity.Player p : Bukkit.getOnlinePlayers()) {
                     completions.add(p.getName());
                 }
-            } else if (args[0].equalsIgnoreCase("debughit") || args[0].equalsIgnoreCase("editcmd")) {
+            } else if (args[0].equalsIgnoreCase("debughit") || args[0].equalsIgnoreCase("editcmd") || args[0].equalsIgnoreCase("engine")) {
                 for (CosmeticTemplate template : DCCosmetics.getInstance().getTemplateRegistry().getAllTemplates()) {
                     completions.add(template.getId());
                 }
@@ -92,6 +93,9 @@ public class CosmeticsTabCompleter implements TabCompleter {
                 completions.add("waist");
                 completions.add("boots");
                 completions.add("sword");
+            } else if (args[0].equalsIgnoreCase("engine")) {
+                completions.add("modelengine");
+                completions.add("dccosmetics");
             } else if (args[0].equalsIgnoreCase("editcmd")) {
                 completions.add("main");
                 completions.add("add");
@@ -102,7 +106,10 @@ public class CosmeticsTabCompleter implements TabCompleter {
                 completions.add("0.92"); // Suggest default X
             }
         } else if (args.length == 4 && sender.hasPermission("dccosmetics.admin")) {
-            if (args[0].equalsIgnoreCase("scroll") && args[1].equalsIgnoreCase("give")) {
+            if (args[0].equalsIgnoreCase("import")) {
+                completions.add("modelengine");
+                completions.add("dccosmetics");
+            } else if (args[0].equalsIgnoreCase("scroll") && args[1].equalsIgnoreCase("give")) {
                 for (CosmeticTemplate template : DCCosmetics.getInstance().getTemplateRegistry().getAllTemplates()) {
                     completions.add(template.getId());
                 }

@@ -16,6 +16,7 @@ softdepend:
   - TAB
   - MythicMobs
   - Citizens
+  - PhoenixNPCs
   - WorldEdit
   - FastAsyncWorldEdit
   - ModelEngine
@@ -25,6 +26,7 @@ softdepend:
   - UltimateUI
   - ExecutableItems
   - SCore
+  - MyFurniture
   - ItemsAdder
 
 commands:
@@ -84,9 +86,9 @@ commands:
     aliases: [glows, glowing, dcglow]
     usage: /<command> [color|off]
   dcnpc:
-    description: Core command for Dragoncote Multiverse NPCs, district warping, and setup wand.
+    description: Core command for Dragoncote Multiverse Storyline Studio, NPCs, and district warps.
     aliases: [lorenpc, dce_npc]
-    usage: /<command> [talk|warp|track|wand|skin|spawn|reload]
+    usage: /<command> [setup|talk|warp|track|tp|loc|skin|reload]
   lore:
     description: View your discovered personnel and storyline dossiers.
     aliases: [dossier, personnel]
@@ -119,30 +121,31 @@ commands:
     description: Manage Frontier Guild Bastions, Raid Windows, Power Networks, and Core Upgrades.
     aliases: [bastion, bastions, guildwar]
     usage: /<command> [status|claim|upgrade|collect|shop|track|radar]
-  casinovip:
-    description: Manage VIP Casino Lounge access guards, knockback exit, passes, and Concierge UI.
-    aliases: [vipcasino, cvip]
-    usage: /<command> [test|setexit|give|grant|revoke|concierge|status|reload]
-  casinobutler:
-    description: Manage Casino & Club Butler stations, Dancers backstage doors, bells, stage poles, and menus.
-    aliases: [butler, vipbutler, cbutler]
-    usage: /<command> [setspawn|setdoor|setbell|setpole|scanpoles|shift|duet|delpole|poles|dancefloor|menu|list|remove|reload]
-  dancefloor:
-    description: Control the Nightclub LED Dance Floor, Crystal Disco Ball & Autonomous Club Stage Props.
-    aliases: [disco, clubfloor]
-    usage: /<command> [status|rebuild|mode|rush|props|clearprops|pause|resume|reload]
-  clubai:
-    description: Manage the modular Nightclub & Venue Patron AI crowd and bar/sofa schedules.
-    aliases: [nightclubai, cclubai]
-    usage: /<command> [status|scan|crowd|respawn|setskin|setentry|setkick|pause|resume|reload]
-  catwalk:
-    description: Manage the Marbella Supperclub Catwalk performers and runway lighting.
-    aliases: [supperclub, clubcatwalk]
-    usage: /<command> [status|next|pause|resume|reload]
+  lowercity:
+    description: Unified LowerCity command hub for Casino VIP, Butler, Dancefloor, Catwalk, NPC AI (Club/Slums), and Slums World tools.
+    aliases: [lc]
+    usage: /<command> <vip|butler|dancefloor|catwalk|npcai|slums|reload|help> ...
   laser:
     description: Manage the Holographic Laser Defense Grid, Architect Wand, EMP triggers, and Enforcer hunts.
     aliases: [lasers, lgate]
     usage: /<command> [menu|wand|create|emp|toggle|glow|delete|copy|paste|applystyle|test|clean|tp|list|reload]
+  coordwand:
+    description: Multi-block Coordinate Recorder Wand that logs clicked coordinates cleanly to Console.
+    aliases: [coords, poswand]
+    usage: /<command> [dump|clear]
+  shulkerwand:
+    description: Invisible MyFurniture Shulker Cleaner Wand (glows nearby invisible shulkers while held & removes 1 by 1).
+    aliases: [shulkerclean, removeshulkers]
+    usage: /<command>
+
+  hud:
+    description: Toggle or refresh the custom Eclipse Hotbar V2 HUD (Tesseract, Heat, Health & Hunger bars).
+    aliases: [eclipsehud, hotbar]
+    usage: /<command> [on|off|toggle|refresh]
+  abyssal:
+    description: Abyssal Dimension overview, Transfer Stash, Mirrors, Crystal anomalies, and containment controls.
+    aliases: [abyssalworld, corvus]
+    usage: /<command> [stash|status|help|bypass|enter|exit|mirror|crystal|setupbiome|overlay|reload]
 
 permissions:
   dccosmetics.admin:
@@ -157,3 +160,24 @@ permissions:
   laser.admin:
     description: Allows administrative management of Holographic Laser Defense Gates.
     default: op
+  dccosmetics.wardrobe.view.*:
+    description: Allows viewing all placed wardrobe world UIs.
+    default: false
+  dccosmetics.wardrobe.view.overview:
+    description: Internal visibility permission for the overview world UI.
+    default: false
+  dccosmetics.wardrobe.view.head:
+    description: Internal visibility permission for the head world UI.
+    default: false
+  dccosmetics.wardrobe.view.chest:
+    description: Internal visibility permission for the chest world UI.
+    default: false
+  dccosmetics.wardrobe.view.leggings:
+    description: Internal visibility permission for the leggings world UI.
+    default: false
+  dccosmetics.wardrobe.view.boots:
+    description: Internal visibility permission for the boots world UI.
+    default: false
+  dccosmetics.wardrobe.view.teleport:
+    description: Internal visibility permission for the teleport world UI.
+    default: false

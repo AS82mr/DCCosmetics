@@ -4,6 +4,7 @@ import dc.dccosmetics.DCCosmetics;
 import dc.dcessentials.core.util.ColorUtil;
 import dc.dcessentials.modules.items.enchant.EnchantConfigManager;
 import dc.dcessentials.modules.items.model.DCEItem;
+import dc.dcessentials.modules.items.model.IngredientPurity;
 import dc.dcessentials.modules.items.model.ItemCategory;
 import dc.dcessentials.modules.items.model.ItemRarity;
 import dc.dcessentials.modules.items.model.ItemStat;
@@ -58,6 +59,7 @@ public class TooltipRenderer {
             List<String> headerLines,
             String skinLine,
             String shieldIntegrityLine,
+            IngredientPurity.Grade purityGrade,
             Map<ItemStat, Double> stats,
             boolean hasStats,
             List<String> socketBadges,
@@ -101,6 +103,20 @@ public class TooltipRenderer {
         meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_ATTRIBUTES);
         meta.getPersistentDataContainer().set(ENCHANT_SIG_KEY, PersistentDataType.STRING, computeEnchantSignature(meta));
         meta.getPersistentDataContainer().set(LAYOUT_VERSION_KEY, PersistentDataType.INTEGER, CURRENT_LAYOUT_VERSION);
+        if (dceItem.isPurityEnabled()
+                && dceItem.getItemModel() != null
+                && (dceItem.getItemModel().startsWith("dragoncote:") || dceItem.getItemModel().startsWith("futuristic:"))
+                && dceItem.getItemModel().contains("_shard_")) {
+            IngredientPurity.Grade purityGrade = model.purityGrade() != null
+                    ? model.purityGrade()
+                    : IngredientPurity.Grade.STANDARD;
+            String baseModel = dceItem.getItemModel().replaceAll("_(impure|standard|refined|pure|pristine)$", "");
+            org.bukkit.NamespacedKey purityModel = org.bukkit.NamespacedKey.fromString(
+                    baseModel + "_" + purityGrade.name().toLowerCase(Locale.ROOT));
+            if (purityModel != null) {
+                meta.setItemModel(purityModel);
+            }
+        }
         applyTooltipStyle(meta, model.rarityFormat().getTooltipStyle());
         itemStack.setItemMeta(meta);
     }
@@ -114,7 +130,7 @@ public class TooltipRenderer {
         ItemMeta meta = itemStack.getItemMeta();
         if (meta == null) return null;
 
-        ItemRarity rarity = dceItem.getRarity();
+        ItemRarity rarity = IngredientPurity.resolveEffectiveRarity(dceItem, itemStack);
         RarityConfigManager.RarityFormat rarityFormat = RarityConfigManager.getFormat(rarity);
 
         // 1. Display Name (stars render strictly on the top header badge line; native DCE items match rarity color)
@@ -334,6 +350,10 @@ public class TooltipRenderer {
         String shieldIntegrityLine = "guild_aegis_shield".equalsIgnoreCase(dceItem.getId())
                 ? buildShieldIntegrityLine(itemStack)
                 : null;
+        IngredientPurity.Grade purityGrade = IngredientPurity.getGrade(itemStack);
+        if (purityGrade == null && dceItem.isPurityEnabled()) {
+            purityGrade = IngredientPurity.Grade.STANDARD;
+        }
 
         return new TooltipModel(
                 dceItem,
@@ -343,6 +363,7 @@ public class TooltipRenderer {
                 headerLines,
                 skinLine,
                 shieldIntegrityLine,
+                purityGrade,
                 stats,
                 hasStats,
                 socketBadges,
@@ -365,6 +386,17 @@ public class TooltipRenderer {
         if (model.shieldIntegrityLine() != null) {
             body.add("");
             body.add(ColorUtil.colorize(model.shieldIntegrityLine()));
+        }
+
+        if (model.purityGrade() != null) {
+            IngredientPurity.Grade pg = model.purityGrade();
+            body.add("");
+            String multStr = pg.getValueMultiplier() == Math.floor(pg.getValueMultiplier())
+                    ? ((int) pg.getValueMultiplier()) + "x"
+                    : pg.getValueMultiplier() + "x";
+            body.add(ColorUtil.colorize(pg.getColorHex() + pg.getIcon() + " Purity &8• " + pg.getColorHex()
+                    + pg.getDisplayName() + " &7(" + pg.getPercent() + "%)"));
+            body.add(ColorUtil.colorize("  " + pg.getSegmentedBar() + " &8• &f" + multStr + " &7Yield Value"));
         }
 
         if (model.hasStats()) {

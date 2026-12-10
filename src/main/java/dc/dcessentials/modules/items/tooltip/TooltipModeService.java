@@ -8,6 +8,7 @@ import dc.dcessentials.modules.items.model.ItemCategory;
 import dc.dcessentials.modules.items.model.ItemRegistry;
 import dc.dcessentials.modules.teleportation.KeystoneDetector;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -100,8 +101,13 @@ public class TooltipModeService implements Listener {
 
     public void scheduleInventoryRefresh(Player player) {
         if (player == null || !DCCosmetics.getInstance().isEnabled()) return;
+        GameMode gm = player.getGameMode();
+        if (gm == GameMode.CREATIVE || gm == GameMode.SPECTATOR) return;
         Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> {
-            if (player.isOnline()) {
+            if (player.isOnline()
+                    && player.getGameMode() != GameMode.CREATIVE
+                    && player.getGameMode() != GameMode.SPECTATOR
+                    && player.getItemOnCursor().getType().isAir()) {
                 player.updateInventory();
             }
         }, 1L);

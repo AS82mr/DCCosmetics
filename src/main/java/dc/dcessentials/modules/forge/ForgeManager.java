@@ -181,6 +181,12 @@ public class ForgeManager implements Listener {
         return profiles.get(uuid);
     }
 
+    public void unloadSandboxProfile(UUID uuid) {
+        if (uuid != null && dc.dcessentials.modules.diagnostics.SandboxContext.isSandboxUuid(uuid)) {
+            profiles.remove(uuid);
+        }
+    }
+
     private void loadProfileAsync(Player player) {
         if (player == null) return;
         UUID uuid = player.getUniqueId();
@@ -575,8 +581,24 @@ public class ForgeManager implements Listener {
 
         ItemStack output = buildClaimOutput(player, recipe, bay);
         if (output == null || output.getType().isAir()) {
-            DCMessage.sendError(player, "Could not construct recipe result for &f" + recipe.getName() + "&#FCA5A5; contact staff.");
-            return false;
+            // Do not trap the bay in a permanently unclaimable READY state: refund all inputs & reset cleanly.
+            ItemStack refundInput = bay.deserializeInputItem();
+            bay.reset();
+            if (plugin.getDatabaseManager() != null) {
+                plugin.getDatabaseManager().saveForgeProfile(profile, false);
+            }
+            if (refundInput != null) {
+                giveOrDrop(player, refundInput);
+            }
+            for (ForgeIngredient ing : recipe.getIngredients()) {
+                ing.refundToPlayer(player);
+            }
+            if (recipe.getCoinCost() > 0) {
+                depositCoins(player, recipe.getCoinCost());
+            }
+            plugin.getLogger().warning("[Forge] Failed constructing output for recipe '" + recipe.getId() + "' on bay #" + (bayIndex + 1) + "; auto-refunded inputs.");
+            DCMessage.sendWarning(player, "Recipe output &f" + recipe.getName() + " &#FDE047could not be reconstructed; refunded all inputs and Coins.");
+            return true;
         }
 
         bay.reset();
@@ -1286,21 +1308,6 @@ public class ForgeManager implements Listener {
                 "PLAYER_HEAD", null, 10800, "DCE_ITEM", "void_sovereign_blade", 1, null, "NONE",
                 List.of("vanilla:NETHERITE_SWORD:1", "dce:sovereign_seal_fragment:3", "dce:void_tempered_alloy:3", "dce:chrono_ember:6", "vanilla:NETHER_STAR:1"),
                 150000, 400, 75, List.of("Star-infused Void alloy blade for endgame combat."));
-
-        saveRecipeEntry(cfg, "forge_sovereign_amulet", "Sovereign Amulet", "GEAR", "LEGENDARY",
-                "PLAYER_HEAD", null, 10800, "DCE_ITEM", "sovereign_amulet", 1, null, "NONE",
-                List.of("dce:sovereign_seal_fragment:2", "dce:void_tempered_alloy:2", "dce:infusion_catalyst:2", "vanilla:TOTEM_OF_UNDYING:2"),
-                120000, 350, 75, List.of("Permanent Sovereign Amulet forged from seal splinters."));
-
-        saveRecipeEntry(cfg, "forge_sovereign_cloak", "Sovereign Cloak", "GEAR", "LEGENDARY",
-                "PLAYER_HEAD", null, 10800, "DCE_ITEM", "sovereign_cloak", 1, null, "NONE",
-                List.of("dce:sovereign_seal_fragment:2", "dce:void_tempered_alloy:2", "vanilla:PHANTOM_MEMBRANE:16", "vanilla:CRYING_OBSIDIAN:8"),
-                120000, 350, 75, List.of("Sovereign shadow cloak woven with temporal insulation."));
-
-        saveRecipeEntry(cfg, "forge_sovereign_gloves", "Sovereign Gloves", "GEAR", "LEGENDARY",
-                "PLAYER_HEAD", null, 10800, "DCE_ITEM", "sovereign_gloves", 1, null, "NONE",
-                List.of("dce:sovereign_seal_fragment:2", "dce:void_tempered_alloy:2", "vanilla:BLAZE_POWDER:32", "vanilla:NETHERITE_SCRAP:4"),
-                120000, 350, 75, List.of("War gloves maximizing cadence strikes and finishers."));
 
         saveRecipeEntry(cfg, "forge_chrono_forged_mace", "Chrono Mace", "GEAR", "MASTERY",
                 "PLAYER_HEAD", null, 28800, "DCE_ITEM", "chrono_forged_mace", 1, null, "NONE",

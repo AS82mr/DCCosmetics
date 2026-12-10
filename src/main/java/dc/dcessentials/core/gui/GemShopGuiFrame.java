@@ -322,12 +322,13 @@ public final class GemShopGuiFrame {
     }
 
     public static ItemStack createPlayerHead(OfflinePlayer target, String displayName, List<String> lore) {
+        if (target == null || dc.dcessentials.modules.diagnostics.SandboxContext.isSandboxUuid(target.getUniqueId())) {
+            return createHead(GuiHeadCatalog.HUB_CUBE, displayName, lore, false);
+        }
         ItemStack skull = new ItemStack(Material.PLAYER_HEAD);
         SkullMeta meta = (SkullMeta) skull.getItemMeta();
         if (meta != null) {
-            if (target != null) {
-                meta.setOwningPlayer(target);
-            }
+            meta.setOwningPlayer(target);
             if (displayName != null) {
                 meta.displayName(ColorUtil.toItemComponent(displayName));
             }

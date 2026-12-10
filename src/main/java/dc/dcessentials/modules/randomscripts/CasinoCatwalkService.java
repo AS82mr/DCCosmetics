@@ -104,6 +104,8 @@ public class CasinoCatwalkService implements Listener, CommandExecutor, TabCompl
         int trainSlot = -1;
         long nextSkinCheckMs = 0L;
         long nextTouchMsgMs = 0L;
+        long lastProgressAtMs = System.currentTimeMillis();
+        @Nullable Location lastProgressLoc;
         final List<Location> runwayRoute = new ArrayList<>();
         Location currentTarget;
 
@@ -118,11 +120,11 @@ public class CasinoCatwalkService implements Listener, CommandExecutor, TabCompl
     }
 
     private static final class ActiveBubble {
-        final TextDisplay display;
+        final dc.dcessentials.modules.npc.backend.SpeechBubbleRenderer.WorldLayeredBubble bubble;
         final Entity follow;
         final long expiresAtMs;
-        ActiveBubble(TextDisplay display, Entity follow, long expiresAtMs) {
-            this.display = display;
+        ActiveBubble(dc.dcessentials.modules.npc.backend.SpeechBubbleRenderer.WorldLayeredBubble bubble, Entity follow, long expiresAtMs) {
+            this.bubble = bubble;
             this.follow = follow;
             this.expiresAtMs = expiresAtMs;
         }
@@ -432,15 +434,13 @@ public class CasinoCatwalkService implements Listener, CommandExecutor, TabCompl
             Iterator<ActiveBubble> bit = activeBubbles.iterator();
             while (bit.hasNext()) {
                 ActiveBubble b = bit.next();
-                if (now >= b.expiresAtMs || b.display == null || !b.display.isValid()
+                if (now >= b.expiresAtMs || b.bubble == null || !b.bubble.isAnyValid()
                         || b.follow == null || !b.follow.isValid()) {
-                    if (b.display != null && b.display.isValid()) {
-                        try { b.display.remove(); } catch (Throwable ignored) {}
-                    }
+                    if (b.bubble != null) b.bubble.removeAll();
                     bit.remove();
                     continue;
                 }
-                b.display.teleport(b.follow.getLocation().clone().add(0, 2.25, 0));
+                b.bubble.teleport(b.follow.getLocation().clone().add(0, 2.86, 0));
             }
         }
 
@@ -628,6 +628,7 @@ public class CasinoCatwalkService implements Listener, CommandExecutor, TabCompl
         npc.data().setPersistent("temp_walker", true);
         npc.data().setPersistent("saving", false);
         npc.data().setPersistent(TAG_CATWALK_NPC, chosen.id);
+        npc.data().setPersistent(NPC.Metadata.COLLIDABLE, false);
         npc.setProtected(true);
 
         if (!chosen.skinValue.isBlank() && !chosen.skinSignature.isBlank()) {
@@ -643,6 +644,9 @@ public class CasinoCatwalkService implements Listener, CommandExecutor, TabCompl
         if (!npc.spawn(spawnAt)) {
             npc.destroy();
             return;
+        }
+        if (npc.getEntity() instanceof org.bukkit.entity.LivingEntity le) {
+            try { le.setCollidable(false); } catch (Throwable ignored) {}
         }
         if (!chosen.skinValue.isBlank() && !chosen.skinSignature.isBlank()) {
             SkinProcessor.hardenSpawnedCitizensSkin(npc, "cw_" + chosen.id, chosen.skinValue, chosen.skinSignature, null);
@@ -695,16 +699,21 @@ public class CasinoCatwalkService implements Listener, CommandExecutor, TabCompl
 
         switch (aw.state) {
             case DOOR_ENTERING -> {
-                if (aw.door == null || cur.distanceSquared(aw.door.outsideDoor()) <= 2.4 || elapsed > 6000L) {
+                if (aw.door == null || cur.distanceSquared(aw.door.outsideDoor()) <= 2.4 || elapsed > 4500L) {
                     if (aw.door != null) {
                         butlerService.releaseDancerDoorOpen(aw.door.stationId(), aw.sessionKey);
                     }
                     aw.state = CatwalkState.APPROACH_STAIRS;
                     aw.stateStartedMs = now;
+                    aw.lastProgressAtMs = now;
+                    aw.lastProgressLoc = cur.clone();
                     aw.currentTarget = getStairsEntryLocation(w);
                     NpcNavHelper.navigateSegmented(aw.npc, aw.currentTarget, 0.94f);
-                } else if (!aw.npc.getNavigator().isNavigating()) {
-                    NpcNavHelper.stepBriskToward(aw.npc, aw.door.outsideDoor(), 0.36);
+                } else {
+                    if (!aw.npc.getNavigator().isNavigating()) {
+                        NpcNavHelper.navigateSegmented(aw.npc, aw.door.outsideDoor(), 0.94f);
+                    }
+                    stepWalkerIfStalled(aw, aw.door.outsideDoor(), now, 750L, 0.45);
                 }
             }
             case APPROACH_STAIRS -> {
@@ -877,7 +886,7 @@ public class CasinoCatwalkService implements Listener, CommandExecutor, TabCompl
                 if (aw.currentTarget == null) {
                     aw.currentTarget = getStairsEntryLocation(w);
                 }
-                if (cur.distanceSquared(aw.currentTarget) <= 2.2 || elapsed > 10_000L) {
+                if (cur.distanceSquared(aw.currentTarget) <= 2.2 || elapsed > 6_500L) {
                     if (aw.door == null) {
                         cleanupWalker(aw);
                         nextSpawnAtMs = now + 1500L;
@@ -885,11 +894,15 @@ public class CasinoCatwalkService implements Listener, CommandExecutor, TabCompl
                     }
                     aw.state = CatwalkState.WALKING_TO_DOOR;
                     aw.stateStartedMs = now;
+                    aw.lastProgressAtMs = now;
+                    aw.lastProgressLoc = cur.clone();
                     aw.currentTarget = aw.door.outsideDoor().clone();
-                    NpcNavHelper.navigateSegmented(aw.npc, aw.door.outsideDoor(), 0.94f);
-                } else if (!aw.npc.getNavigator().isNavigating()) {
-                    NpcNavHelper.navigateSegmented(aw.npc, aw.currentTarget, 0.94f);
-                    if (elapsed > 2600L) NpcNavHelper.stepBriskToward(aw.npc, aw.currentTarget, 0.38);
+                    NpcNavHelper.navigateSegmented(aw.npc, aw.door.outsideDoor(), 0.98f);
+                } else {
+                    if (!aw.npc.getNavigator().isNavigating()) {
+                        NpcNavHelper.navigateSegmented(aw.npc, aw.currentTarget, 0.94f);
+                    }
+                    stepWalkerIfStalled(aw, aw.currentTarget, now, 900L, 0.44);
                 }
             }
             case WALKING_TO_DOOR -> {
@@ -897,25 +910,42 @@ public class CasinoCatwalkService implements Listener, CommandExecutor, TabCompl
                     cleanupWalker(aw);
                     return;
                 }
-                if (cur.distanceSquared(aw.door.outsideDoor()) <= 2.4 || elapsed > 12_000L) {
+                double distOutSq = cur.distanceSquared(aw.door.outsideDoor());
+                double distMidSq = cur.distanceSquared(aw.door.doorMidpoint());
+                if (distOutSq <= 9.0 || distMidSq <= 9.0) {
+                    butlerService.acquireDancerDoorOpen(aw.door.stationId(), aw.sessionKey);
+                }
+                if (distOutSq <= 2.6 || distMidSq <= 5.0 || elapsed > 7_000L) {
                     butlerService.acquireDancerDoorOpen(aw.door.stationId(), aw.sessionKey);
                     aw.state = CatwalkState.DOOR_EXITING_INWARD;
                     aw.stateStartedMs = now;
-                    NpcNavHelper.navigateSegmented(aw.npc, aw.door.spawnLoc(), 0.94f);
-                } else if (!aw.npc.getNavigator().isNavigating()) {
-                    NpcNavHelper.navigateSegmented(aw.npc, aw.door.outsideDoor(), 0.94f);
-                    if (elapsed > 3000L) NpcNavHelper.stepBriskToward(aw.npc, aw.door.outsideDoor(), 0.38);
+                    aw.lastProgressAtMs = now;
+                    aw.lastProgressLoc = cur.clone();
+                    NpcNavHelper.navigateSegmented(aw.npc, aw.door.spawnLoc(), 0.98f);
+                } else {
+                    if (!aw.npc.getNavigator().isNavigating()) {
+                        NpcNavHelper.navigateSegmented(aw.npc, aw.door.outsideDoor(), 0.98f);
+                    }
+                    stepWalkerIfStalled(aw, aw.door.outsideDoor(), now, 850L, 0.45);
                 }
             }
             case DOOR_EXITING_INWARD -> {
-                if (aw.door == null || cur.distanceSquared(aw.door.spawnLoc()) <= 2.4 || elapsed > 6000L) {
-                    if (aw.door != null) {
-                        butlerService.releaseDancerDoorOpen(aw.door.stationId(), aw.sessionKey);
-                    }
+                if (aw.door == null) {
+                    cleanupWalker(aw);
+                    nextSpawnAtMs = now + 1500L;
+                    return;
+                }
+                double inwardProg = -((cur.getX() - aw.door.doorMidpoint().getX()) * aw.door.outDir().getX()
+                        + (cur.getZ() - aw.door.doorMidpoint().getZ()) * aw.door.outDir().getZ());
+                if (inwardProg >= 0.85 || cur.distanceSquared(aw.door.spawnLoc()) <= 2.6 || elapsed > 4000L) {
+                    butlerService.releaseDancerDoorOpen(aw.door.stationId(), aw.sessionKey);
                     cleanupWalker(aw);
                     nextSpawnAtMs = now + 1500L; // Prompt next fresh dancer out!
-                } else if (!aw.npc.getNavigator().isNavigating()) {
-                    NpcNavHelper.stepBriskToward(aw.npc, aw.door.spawnLoc(), 0.38);
+                } else {
+                    if (!aw.npc.getNavigator().isNavigating()) {
+                        NpcNavHelper.navigateSegmented(aw.npc, aw.door.spawnLoc(), 0.98f);
+                    }
+                    stepWalkerIfStalled(aw, aw.door.spawnLoc(), now, 650L, 0.50);
                 }
             }
             default -> cleanupWalker(aw);
@@ -947,8 +977,23 @@ public class CasinoCatwalkService implements Listener, CommandExecutor, TabCompl
         // Exit off the runway via the west stairs (90, 131, 316..318), then return to backstage door
         aw.state = CatwalkState.EXIT_STAIRS;
         aw.stateStartedMs = now;
+        aw.lastProgressAtMs = now;
+        aw.lastProgressLoc = aw.npc != null && aw.npc.getEntity() != null ? aw.npc.getEntity().getLocation().clone() : null;
         aw.currentTarget = getStairsEntryLocation(w);
         NpcNavHelper.navigateSegmented(aw.npc, aw.currentTarget, 0.94f);
+    }
+
+    private void stepWalkerIfStalled(ActiveWalker aw, @Nullable Location target, long now, long thresholdMs, double stepLen) {
+        if (aw == null || target == null || aw.npc == null || !aw.npc.isSpawned() || aw.npc.getEntity() == null) return;
+        if ((now - aw.lastProgressAtMs) < thresholdMs) return;
+        Location cur = aw.npc.getEntity().getLocation();
+        double movedSq = (aw.lastProgressLoc != null && cur.getWorld().equals(aw.lastProgressLoc.getWorld()))
+                ? cur.distanceSquared(aw.lastProgressLoc) : 1.0;
+        aw.lastProgressAtMs = now;
+        aw.lastProgressLoc = cur.clone();
+        if (movedSq < 0.06) {
+            NpcNavHelper.stepBriskToward(aw.npc, target, stepLen);
+        }
     }
 
     // =========================================================================
@@ -1209,9 +1254,7 @@ public class CasinoCatwalkService implements Listener, CommandExecutor, TabCompl
     private void clearBubbles() {
         synchronized (activeBubbles) {
             for (ActiveBubble b : activeBubbles) {
-                if (b.display != null && b.display.isValid()) {
-                    try { b.display.remove(); } catch (Throwable ignored) {}
-                }
+                if (b.bubble != null) b.bubble.removeAll();
             }
             activeBubbles.clear();
         }
@@ -1279,17 +1322,11 @@ public class CasinoCatwalkService implements Listener, CommandExecutor, TabCompl
 
     private void showBubble(Entity ent, String msg, long durationMs) {
         if (ent == null || !ent.isValid() || ent.getWorld() == null) return;
-        TextDisplay td = ent.getWorld().spawn(ent.getLocation().clone().add(0, 2.25, 0), TextDisplay.class, d -> {
-            d.text(ColorUtil.toComponent(msg));
-            d.setBillboard(Display.Billboard.CENTER);
-            d.setAlignment(TextDisplay.TextAlignment.CENTER);
-            d.setShadowed(true);
-            d.setBackgroundColor(Color.fromARGB(130, 20, 10, 25));
-            d.setViewRange(0.4f);
-            d.setPersistent(false);
-            d.addScoreboardTag(TAG_CATWALK_BUBBLE);
-        });
-        activeBubbles.add(new ActiveBubble(td, ent, System.currentTimeMillis() + durationMs));
+        Location at = ent.getLocation().clone().add(0, 2.86, 0);
+        var layered = dc.dcessentials.modules.npc.backend.SpeechBubbleRenderer.spawnWorldBubble(
+                at, dc.dcessentials.modules.npc.model.NpcFactionTheme.CLUB, msg, TAG_CATWALK_BUBBLE, null);
+        if (layered == null) return;
+        activeBubbles.add(new ActiveBubble(layered, ent, System.currentTimeMillis() + durationMs));
     }
 
     @EventHandler

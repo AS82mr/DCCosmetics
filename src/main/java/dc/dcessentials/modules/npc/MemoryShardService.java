@@ -180,6 +180,10 @@ public class MemoryShardService implements Listener {
         if (player == null || shard == null) return false;
 
         boolean newlyUnlocked = dialogueEngine.unlockMemory(player, shard.id());
+        var progStore = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getStoryProgressStore() : null;
+        if (progStore != null) {
+            progStore.unlockMemory(player.getUniqueId(), shard.id());
+        }
         if (newlyUnlocked) {
             var dcXp = DCCosmetics.getInstance().getDcXpService();
             if (dcXp != null) {
@@ -192,6 +196,32 @@ public class MemoryShardService implements Listener {
 
         playSensoryFlash(player, shard);
         return newlyUnlocked;
+    }
+
+    /**
+     * Unlocks the next undiscovered Childhood Memory Shard when exploring an Abyssal Memory Mirror
+     * in Sunken Town ({@code world: islands}), falling back to replaying the mirror's linked memory.
+     */
+    public MemoryShard unlockNextMirrorMemory(Player player, String mirrorId) {
+        if (player == null || orderedShards.isEmpty()) return null;
+        MemoryShard target = null;
+        for (MemoryShard s : orderedShards) {
+            if (!dialogueEngine.isMemoryUnlocked(player, s.id())) {
+                target = s;
+                break;
+            }
+        }
+        if (target == null) {
+            int hash = mirrorId != null ? Math.abs(mirrorId.hashCode()) : 0;
+            target = orderedShards.get(hash % orderedShards.size());
+        }
+        unlockAndPlay(player, target.id());
+        var router = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getStoryDialogueRouter() : null;
+        if (router != null) {
+            router.recordObjectiveProgress(player, dc.dcessentials.modules.npc.model.StageActionType.ABYSSAL_MEMORY_MIRROR,
+                    mirrorId != null ? mirrorId : target.id(), 1);
+        }
+        return target;
     }
 
     public void playSensoryFlash(Player player, MemoryShard shard) {

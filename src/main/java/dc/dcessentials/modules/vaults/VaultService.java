@@ -177,6 +177,11 @@ public class VaultService implements Listener, CommandExecutor, TabCompleter {
 
     public void openVaultMenu(Player player) {
         if (player == null) return;
+        var abyssalMgr = plugin.getAbyssalManager();
+        if (abyssalMgr != null && abyssalMgr.getConfig().isBlockVaults() && abyssalMgr.isRestrictedInAbyssal(player)) {
+            DCMessage.sendError(player, "Storage Vaults are sealed inside the Abyssal Dream!");
+            return;
+        }
         GemShopGuiFrame.captureOpenParent(player);
         GemShopGuiFrame.transition(player, new PlayerVaultMenuGUI(player, this).getInventory());
     }
@@ -204,6 +209,12 @@ public class VaultService implements Listener, CommandExecutor, TabCompleter {
         if (!isVaultCmd) return;
 
         Player player = event.getPlayer();
+        var abyssalMgr = plugin.getAbyssalManager();
+        if (abyssalMgr != null && abyssalMgr.getConfig().isBlockVaults() && abyssalMgr.isRestrictedInAbyssal(player)) {
+            event.setCancelled(true);
+            DCMessage.sendError(player, "Storage Vaults are sealed inside the Abyssal Dream!");
+            return;
+        }
         if (parts.length == 1) {
             event.setCancelled(true);
             openVaultMenu(player);

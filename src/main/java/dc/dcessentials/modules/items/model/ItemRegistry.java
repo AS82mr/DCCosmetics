@@ -7,6 +7,7 @@ import dc.dcessentials.modules.items.scroll.ScrollType;
 import dc.dcessentials.modules.items.tooltip.TooltipRenderer;
 import dc.dcessentials.modules.items.tracker.ItemTrackerManager;
 import dc.dcessentials.modules.pets.model.PetPerkEffectType;
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.ConfigurationSection;
@@ -15,6 +16,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
@@ -229,8 +231,10 @@ public class ItemRegistry {
             if (config.contains("item_model")) item.setItemModel(config.getString("item_model"));
             if (config.contains("itemsadder_id")) item.setItemsAdderId(config.getString("itemsadder_id"));
             if (config.contains("equipment_slot")) item.setEquipmentSlot(config.getString("equipment_slot"));
+            if (config.getBoolean("purity_enabled", false)) item.setPurityEnabled(true);
             if (config.contains("lore")) item.setCustomLore(config.getStringList("lore"));
             if (config.contains("executable_item_id")) item.setExecutableItemId(config.getString("executable_item_id"));
+            if (config.contains("mythic_item_id")) item.setMythicItemId(config.getString("mythic_item_id"));
             if (config.contains("texture")) {
                 String tex = config.getString("texture");
                 if (tex != null && !tex.isEmpty()) {
@@ -263,6 +267,14 @@ public class ItemRegistry {
                     if (stat != null) {
                         item.setStat(stat, statsSec.getDouble(statKey));
                     }
+                }
+            }
+
+            // Vanilla Attribute Modifiers (e.g. ARMOR, ARMOR_TOUGHNESS, KNOCKBACK_RESISTANCE, MAX_HEALTH, OXYGEN_BONUS)
+            ConfigurationSection attrSec = config.getConfigurationSection("attributes");
+            if (attrSec != null && !id.startsWith("default_")) {
+                for (String attrKey : attrSec.getKeys(false)) {
+                    item.setVanillaAttribute(attrKey, attrSec.getDouble(attrKey));
                 }
             }
 
@@ -341,6 +353,7 @@ public class ItemRegistry {
                     if (sec.contains("equipment_slot")) item.setEquipmentSlot(sec.getString("equipment_slot"));
                     if (sec.contains("lore")) item.setCustomLore(sec.getStringList("lore"));
                     if (sec.contains("executable_item_id")) item.setExecutableItemId(sec.getString("executable_item_id"));
+                    if (sec.contains("mythic_item_id")) item.setMythicItemId(sec.getString("mythic_item_id"));
                     if (sec.contains("template")) {
                         ItemStack tpl = sec.getItemStack("template");
                         if (tpl != null) item.setTemplate(tpl);
@@ -376,22 +389,7 @@ public class ItemRegistry {
     private void createDefaultItems() {
         itemsDir.mkdirs();
 
-        // 1. Superior Dragon Helmet
-        DCEItem helm = new DCEItem("superior_dragon_helmet", 2, Material.NETHERITE_HELMET, "Renowned Superior Dragon Helmet", ItemRarity.MASTERY, ItemCategory.ARMOR);
-        helm.setStars(5);
-        helm.setEquipmentSlot("HEAD");
-        helm.setStat(ItemStat.WARD, 25.0);
-        helm.setStat(ItemStat.SURGE, 15.0);
-        helm.addAllowedSocket(ScrollType.COSMETIC);
-        helm.addAllowedSocket(ScrollType.MASTERY);
-        helm.setCustomLore(List.of(
-                "&6Full Set Bonus: Superior Blood (4/4)",
-                "&7Increases all Combat stats by &c5%&7 and expands",
-                "&7Resonance blast radiuses by &a+2 blocks&7."
-        ));
-        saveItem(helm);
-
-        // 2. Void Sovereign Blade
+        // 1. Void Sovereign Blade
         DCEItem blade = new DCEItem("void_sovereign_blade", 2, Material.NETHERITE_SWORD, "Void Sovereign Greatsword", ItemRarity.LEGENDARY, ItemCategory.WEAPON);
         blade.setStars(4);
         blade.setEquipmentSlot("MAINHAND");
@@ -721,13 +719,18 @@ public class ItemRegistry {
         copy.setItemModel(original.getItemModel());
         copy.setItemsAdderId(original.getItemsAdderId());
         copy.setEquipmentSlot(original.getEquipmentSlot());
+        copy.setPurityEnabled(original.isPurityEnabled());
         copy.setCustomLore(original.getCustomLore());
         copy.setExecutableItemId(original.getExecutableItemId());
+        copy.setMythicItemId(original.getMythicItemId());
         if (original.getTemplate() != null) {
             copy.setTemplate(original.getTemplate().clone());
         }
         for (Map.Entry<ItemStat, Double> entry : original.getStats().entrySet()) {
             copy.setStat(entry.getKey(), entry.getValue());
+        }
+        for (Map.Entry<String, Double> entry : original.getVanillaAttributes().entrySet()) {
+            copy.setVanillaAttribute(entry.getKey(), entry.getValue());
         }
         for (ScrollType st : original.getAllowedSockets()) {
             copy.addAllowedSocket(st);
@@ -872,8 +875,10 @@ public class ItemRegistry {
         if (item.getItemModel() != null) config.set("item_model", item.getItemModel());
         if (item.getItemsAdderId() != null) config.set("itemsadder_id", item.getItemsAdderId());
         if (item.getEquipmentSlot() != null) config.set("equipment_slot", item.getEquipmentSlot());
+        if (item.isPurityEnabled()) config.set("purity_enabled", true);
         if (!item.getCustomLore().isEmpty()) config.set("lore", item.getCustomLore());
         if (item.getExecutableItemId() != null) config.set("executable_item_id", item.getExecutableItemId());
+        if (item.getMythicItemId() != null) config.set("mythic_item_id", item.getMythicItemId());
         if (item.getHeadTexture() != null && !item.getHeadTexture().isEmpty()) {
             config.set("texture", item.getHeadTexture());
         } else if (item.getTemplate() != null) {
@@ -883,6 +888,11 @@ public class ItemRegistry {
         // Stats
         for (Map.Entry<ItemStat, Double> entry : item.getStats().entrySet()) {
             config.set("stats." + entry.getKey().name(), entry.getValue());
+        }
+        if (!item.getVanillaAttributes().isEmpty()) {
+            for (Map.Entry<String, Double> entry : item.getVanillaAttributes().entrySet()) {
+                config.set("attributes." + entry.getKey(), entry.getValue());
+            }
         }
 
         // Sockets
@@ -1038,6 +1048,10 @@ public class ItemRegistry {
     }
 
     public ItemStack createItemStack(String id, int amount) {
+        return createItemStack(id, amount, null);
+    }
+
+    public ItemStack createItemStack(String id, int amount, @org.jetbrains.annotations.Nullable IngredientPurity.Grade explicitPurity) {
         DCEItem dceItem = getItem(id);
         if (dceItem == null) return null;
 
@@ -1070,6 +1084,9 @@ public class ItemRegistry {
             stack = dc.dcessentials.modules.guilds.service.BastionManager.resolveItemsAdderStackStatic(
                     dceItem.getItemsAdderId(), Math.max(1, amount));
         }
+        if (stack == null && dceItem.getMythicItemId() != null) {
+            stack = resolveMythicItemStackStatic(dceItem.getMythicItemId(), Math.max(1, amount));
+        }
         if (stack == null && dceItem.getExecutableItemId() != null && ExecutableItemsHook.isAvailable()) {
             stack = ExecutableItemsHook.buildExecutableItem(dceItem.getExecutableItemId(), amount);
         }
@@ -1080,7 +1097,7 @@ public class ItemRegistry {
         if (stack == null) {
             stack = new ItemStack(dceItem.getMaterial(), Math.max(1, amount));
         }
-        if (guildHw == null && dceItem.getItemsAdderId() == null && stack.getType() != dceItem.getMaterial()) {
+        if (guildHw == null && dceItem.getItemsAdderId() == null && dceItem.getMythicItemId() == null && stack.getType() != dceItem.getMaterial()) {
             stack.setType(dceItem.getMaterial());
         }
         if (dceItem.getMaterial() == Material.PLAYER_HEAD && dceItem.getHeadTexture() != null && !dceItem.getHeadTexture().isEmpty()) {
@@ -1102,7 +1119,17 @@ public class ItemRegistry {
                 pdc.set(UUID_KEY, PersistentDataType.STRING, UUID.randomUUID().toString());
             }
             pdc.set(CATEGORY_KEY, PersistentDataType.STRING, dceItem.getCategory().name());
-            pdc.set(RARITY_KEY, PersistentDataType.STRING, dceItem.getRarity().name());
+            IngredientPurity.Grade targetPurity = explicitPurity;
+            if (targetPurity == null && dceItem.isPurityEnabled()) {
+                targetPurity = IngredientPurity.Grade.STANDARD;
+            }
+            if (targetPurity != null) {
+                pdc.set(IngredientPurity.PURITY_PCT_KEY, PersistentDataType.INTEGER, targetPurity.getPercent());
+                pdc.set(IngredientPurity.PURITY_TIER_KEY, PersistentDataType.STRING, targetPurity.name());
+                pdc.set(RARITY_KEY, PersistentDataType.STRING, targetPurity.getRarity().name());
+            } else {
+                pdc.set(RARITY_KEY, PersistentDataType.STRING, dceItem.getRarity().name());
+            }
 
             if (guildHw != null) {
                 pdc.set(dc.dcessentials.modules.guilds.service.BastionManager.BASTION_HARDWARE_KEY,
@@ -1127,9 +1154,10 @@ public class ItemRegistry {
                         Integer.toHexString(dceItem.getHeadTexture().hashCode()));
             }
 
-            if (guildHw == null && (dceItem.getCustomModelData() != null || meta.hasCustomModelData())) {
+            boolean keepIaIdentity = guildHw != null || dceItem.getItemsAdderId() != null || dceItem.getMythicItemId() != null;
+            if (!keepIaIdentity && (dceItem.getCustomModelData() != null || meta.hasCustomModelData())) {
                 meta.setCustomModelData(dceItem.getCustomModelData());
-            } else if (guildHw != null && dceItem.getCustomModelData() != null && !meta.hasCustomModelData()) {
+            } else if (keepIaIdentity && dceItem.getCustomModelData() != null && !meta.hasCustomModelData()) {
                 meta.setCustomModelData(dceItem.getCustomModelData());
             }
             if (dceItem.getItemModel() != null && !dceItem.getItemModel().isBlank()) {
@@ -1138,6 +1166,7 @@ public class ItemRegistry {
                     meta.setItemModel(nk);
                 }
             }
+            applyEquipmentPresentationAndAttributes(dceItem, meta);
 
             stack.setItemMeta(meta);
         }
@@ -1289,6 +1318,8 @@ public class ItemRegistry {
             if (petRarityStr != null && !petRarityStr.isBlank()) {
                 effectiveRarity = ItemRarity.fromString(petRarityStr);
             }
+        } else if (IngredientPurity.hasPurity(item)) {
+            effectiveRarity = IngredientPurity.resolveEffectiveRarity(master, item);
         }
         String expectedStyle = dc.dcessentials.modules.items.rarity.RarityConfigManager.getFormat(effectiveRarity).getTooltipStyle();
         boolean styleNeedsUpdate = item.hasItemMeta() && !TooltipRenderer.hasMatchingTooltipStyle(item.getItemMeta(), expectedStyle);
@@ -1302,6 +1333,7 @@ public class ItemRegistry {
                 && item.hasItemMeta()
                 && !TooltipRenderer.hasMatchingLayoutVersion(item.getItemMeta());
 
+        boolean preserveIaModel = master.getCategory() == ItemCategory.GUILDS || master.getItemsAdderId() != null;
         String currentModelKey = (item.hasItemMeta() && item.getItemMeta().hasItemModel() && item.getItemMeta().getItemModel() != null)
                 ? item.getItemMeta().getItemModel().toString()
                 : null;
@@ -1310,12 +1342,12 @@ public class ItemRegistry {
                     ? NamespacedKey.fromString(master.getItemModel()).toString()
                     : master.getItemModel())
                 : null;
-        boolean modelNeedsUpdate = !Objects.equals(expectedModelKey, currentModelKey);
+        boolean modelNeedsUpdate = !preserveIaModel && !Objects.equals(expectedModelKey, currentModelKey);
 
         if (currentVer >= master.getVersion() && !headNeedsUpdate && !modelNeedsUpdate && !hasStaleUniqueKeys && !styleNeedsUpdate && !enchantsNeedUpdate && !layoutNeedsUpdate) return false; // Already up to date
 
-        // 1. Material Hot-Swap
-        if (item.getType() != master.getMaterial()) {
+        // 1. Material Hot-Swap (never clobber ItemsAdder/Guild wrapped materials)
+        if (!preserveIaModel && item.getType() != master.getMaterial()) {
             item.setType(master.getMaterial());
         }
 
@@ -1335,7 +1367,8 @@ public class ItemRegistry {
             pdc.set(VERSION_KEY, PersistentDataType.INTEGER, master.getVersion());
             pdc.set(CATEGORY_KEY, PersistentDataType.STRING, master.getCategory().name());
             if (master.getCategory() != ItemCategory.PET) {
-                pdc.set(RARITY_KEY, PersistentDataType.STRING, master.getRarity().name());
+                ItemRarity resolvedRarity = IngredientPurity.resolveEffectiveRarity(master, item);
+                pdc.set(RARITY_KEY, PersistentDataType.STRING, resolvedRarity.name());
             }
             if (stackable) {
                 pdc.remove(UUID_KEY);
@@ -1356,16 +1389,32 @@ public class ItemRegistry {
             }
 
             boolean isGuildMaster = master.getCategory() == ItemCategory.GUILDS;
-            if (!isGuildMaster && (master.getCustomModelData() != null || meta.hasCustomModelData())) {
+            boolean keepIaIdentity = isGuildMaster || master.getItemsAdderId() != null || master.getMythicItemId() != null;
+            if (!keepIaIdentity && (master.getCustomModelData() != null || meta.hasCustomModelData())) {
                 meta.setCustomModelData(master.getCustomModelData());
-            } else if (isGuildMaster && master.getCustomModelData() != null && !meta.hasCustomModelData()) {
+            } else if (keepIaIdentity && master.getCustomModelData() != null && !meta.hasCustomModelData()) {
                 meta.setCustomModelData(master.getCustomModelData());
+            } else if (master.getItemsAdderId() != null && !meta.hasCustomModelData() && !meta.hasCustomModelDataComponent() && !meta.hasItemModel()) {
+                ItemStack iaFresh = dc.dcessentials.modules.guilds.service.BastionManager.resolveItemsAdderStackStatic(
+                        master.getItemsAdderId(), 1);
+                if (iaFresh != null && iaFresh.hasItemMeta()) {
+                    ItemMeta iaMeta = iaFresh.getItemMeta();
+                    if (iaMeta != null) {
+                        if (iaMeta.hasCustomModelDataComponent()) {
+                            meta.setCustomModelDataComponent(iaMeta.getCustomModelDataComponent());
+                        } else if (iaMeta.hasCustomModelData()) {
+                            meta.setCustomModelData(iaMeta.getCustomModelData());
+                        }
+                        if (iaMeta.hasItemModel()) meta.setItemModel(iaMeta.getItemModel());
+                    }
+                }
             }
             if (expectedModelKey != null) {
                 meta.setItemModel(NamespacedKey.fromString(expectedModelKey));
-            } else if (!isGuildMaster && meta.hasItemModel()) {
+            } else if (!keepIaIdentity && meta.hasItemModel()) {
                 meta.setItemModel(null);
             }
+            applyEquipmentPresentationAndAttributes(master, meta);
 
             item.setItemMeta(meta);
         }
@@ -1385,9 +1434,80 @@ public class ItemRegistry {
         return true;
     }
 
+    private static @Nullable org.bukkit.inventory.ItemStack resolveMythicItemStackStatic(String mythicId, int amount) {
+        if (mythicId == null || mythicId.isBlank() || !Bukkit.getPluginManager().isPluginEnabled("MythicMobs")) {
+            return null;
+        }
+        try {
+            var inst = io.lumine.mythic.bukkit.MythicBukkit.inst();
+            if (inst == null || inst.getItemManager() == null) return null;
+            return inst.getItemManager().getItemStack(mythicId.trim(), Math.max(1, amount));
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     public void registerRuntimeItem(DCEItem dceItem) {
         if (dceItem != null && dceItem.getId() != null) {
             putItemSync(dceItem.getId(), dceItem, "runtime:" + dceItem.getId(), true);
         }
+    }
+
+    /**
+     * Applies 1.21 Equippable overrides (custom 3D head models with separate 2D GUI icons)
+     * and configured vanilla armor/health/oxygen AttributeModifiers for the item's slot.
+     */
+    private static void applyEquipmentPresentationAndAttributes(DCEItem item, ItemMeta meta) {
+        if (item == null || meta == null) return;
+
+        // Custom 3D helmets (non-IA item_model on ARMOR/HEAD): omit equippable asset_id so MC renders 'head' item_model
+        if (item.getCategory() == ItemCategory.ARMOR
+                && "HEAD".equalsIgnoreCase(item.getEquipmentSlot())
+                && item.getItemModel() != null
+                && item.getItemsAdderId() == null) {
+            org.bukkit.inventory.meta.components.EquippableComponent eq = meta.getEquippable();
+            eq.setSlot(org.bukkit.inventory.EquipmentSlot.HEAD);
+            eq.setModel(null);
+            eq.setSwappable(true);
+            eq.setEquipOnInteract(true);
+            eq.setDispensable(true);
+            meta.setEquippable(eq);
+        }
+
+        if (item.getVanillaAttributes().isEmpty()) return;
+
+        org.bukkit.inventory.EquipmentSlotGroup slotGroup = resolveSlotGroup(item.getEquipmentSlot());
+        for (Map.Entry<String, Double> entry : item.getVanillaAttributes().entrySet()) {
+            String keyLower = entry.getKey();
+            double value = entry.getValue();
+            NamespacedKey attrKey = NamespacedKey.minecraft(keyLower);
+            org.bukkit.attribute.Attribute attr = org.bukkit.Registry.ATTRIBUTE.get(attrKey);
+            if (attr == null) continue;
+
+            NamespacedKey modKey = new NamespacedKey(DCCosmetics.getInstance(), "dce_attr_" + keyLower);
+            Collection<org.bukkit.attribute.AttributeModifier> existing = meta.getAttributeModifiers(attr);
+            if (existing != null) {
+                for (org.bukkit.attribute.AttributeModifier cur : new ArrayList<>(existing)) {
+                    if (modKey.equals(cur.getKey())) {
+                        meta.removeAttributeModifier(attr, cur);
+                    }
+                }
+            }
+            meta.addAttributeModifier(attr, new org.bukkit.attribute.AttributeModifier(
+                    modKey, value, org.bukkit.attribute.AttributeModifier.Operation.ADD_NUMBER, slotGroup));
+        }
+    }
+
+    private static org.bukkit.inventory.EquipmentSlotGroup resolveSlotGroup(String equipmentSlot) {
+        if (equipmentSlot == null || equipmentSlot.isBlank()) return org.bukkit.inventory.EquipmentSlotGroup.ANY;
+        return switch (equipmentSlot.trim().toUpperCase(Locale.ROOT)) {
+            case "HEAD" -> org.bukkit.inventory.EquipmentSlotGroup.HEAD;
+            case "CHEST" -> org.bukkit.inventory.EquipmentSlotGroup.CHEST;
+            case "LEGS" -> org.bukkit.inventory.EquipmentSlotGroup.LEGS;
+            case "FEET" -> org.bukkit.inventory.EquipmentSlotGroup.FEET;
+            case "MAINHAND" -> org.bukkit.inventory.EquipmentSlotGroup.MAINHAND;
+            case "OFFHAND" -> org.bukkit.inventory.EquipmentSlotGroup.OFFHAND;
+            default -> org.bukkit.inventory.EquipmentSlotGroup.ANY;
+        };
     }
 }

@@ -9,6 +9,7 @@ import dc.dcessentials.modules.teleportation.KeystoneProfile;
 import dc.dcessentials.modules.teleportation.KeystoneTier;
 import dc.dcessentials.modules.teleportation.LegacyKeystoneConverter;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
@@ -18,11 +19,13 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCreativeEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -81,6 +84,18 @@ public class LiveSyncListener implements Listener {
     @EventHandler(priority = EventPriority.LOW)
     public void onInventoryOpen(InventoryOpenEvent event) {
         if (!(event.getPlayer() instanceof Player player)) return;
+        Inventory top = event.getView().getTopInventory();
+        if (top != null && isPersistentContainer(top, event.getView().getTitle())) {
+            LegacyKeystoneConverter.convertInventory(top);
+            revertContainerToBaseRate(top);
+        }
+
+        // Creative inventory cursors are client-side only; mutating player inventory slots or calling
+        // updateInventory() on Creative opens/clicks wipes items held on the player's cursor.
+        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+            return;
+        }
+
         LegacyKeystoneConverter.convertPlayerInventories(player);
         boolean degradedMode = !Bukkit.getPluginManager().isPluginEnabled("ProtocolLib");
         KeystoneProfile kProfile = DCCosmetics.getInstance().getTeleportationManager() != null
@@ -94,18 +109,17 @@ public class LiveSyncListener implements Listener {
                 }
             }
         }
-
-        Inventory top = event.getView().getTopInventory();
-        if (top != null && isPersistentContainer(top, event.getView().getTitle())) {
-            LegacyKeystoneConverter.convertInventory(top);
-            revertContainerToBaseRate(top);
-        }
         KeystoneLoreTokens.scheduleInventoryRefresh(player);
     }
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onInventoryClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
+        if (event instanceof InventoryCreativeEvent
+                || player.getGameMode() == GameMode.CREATIVE
+                || player.getGameMode() == GameMode.SPECTATOR) {
+            return;
+        }
         Inventory top = event.getView().getTopInventory();
         boolean externalTop = isExternalTopInventory(top);
 
@@ -116,6 +130,9 @@ public class LiveSyncListener implements Listener {
                 revertContainerToBaseRate(top);
             }
             if (!player.isOnline()) return;
+            if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+                return;
+            }
             if (!player.getItemOnCursor().getType().isAir()) {
                 return;
             }
@@ -132,16 +149,34 @@ public class LiveSyncListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onInventoryDrag(InventoryDragEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
+        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+            return;
+        }
         Inventory top = event.getView().getTopInventory();
         boolean externalTop = isExternalTopInventory(top);
         Bukkit.getScheduler().runTask(DCCosmetics.getInstance(), () -> {
             if (externalTop && top != null) {
                 revertContainerToBaseRate(top);
             }
-            if (player.isOnline()) {
+            if (player.isOnline() && player.getGameMode() != GameMode.CREATIVE && player.getGameMode() != GameMode.SPECTATOR) {
                 KeystoneLoreTokens.scheduleInventoryRefresh(player);
             }
         });
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onGameModeChange(PlayerGameModeChangeEvent event) {
+        GameMode next = event.getNewGameMode();
+        if (next != GameMode.SURVIVAL && next != GameMode.ADVENTURE) return;
+        Player player = event.getPlayer();
+        Bukkit.getScheduler().runTaskLater(DCCosmetics.getInstance(), () -> {
+            if (!player.isOnline()) return;
+            var itemMod = DCCosmetics.getInstance().getItemModule();
+            if (itemMod != null && itemMod.getTooltipModeService() != null) {
+                itemMod.getTooltipModeService().healBakedExpandedItems(player);
+            }
+            KeystoneLoreTokens.scheduleInventoryRefresh(player);
+        }, 2L);
     }
 
     @EventHandler(priority = EventPriority.LOW)

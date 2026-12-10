@@ -73,9 +73,23 @@ public class DialogEditorManager implements Listener {
                     inv.setItem(slot++, createItem(Material.PURPLE_DYE, "§dEdit Node: " + node, "§7Type: Raw Matrix", "", "§eClick to edit matrix properties!"));
                 }
             }
+            String curEngine = config.getString("engine", "dccosmetics");
+            String curModelId = config.getString("model-id", templateId);
+            inv.setItem(47, createItem(
+                    "modelengine".equalsIgnoreCase(curEngine) ? Material.END_CRYSTAL : Material.NETHER_STAR,
+                    "§dEngine: §f" + curEngine,
+                    "§7Slot: §e" + config.getString("type", "chest"),
+                    "§7Model ID: §b" + curModelId,
+                    "§7Scale: §f" + config.getDouble("model-scale", 1.0),
+                    "§8ModelEngine uses General Settings",
+                    "§8(Global Offset, Scale, Global Rotation).",
+                    "",
+                    "§a▶ Left-Click: §fToggle Engine (dccosmetics / modelengine)",
+                    "§e▶ Right-Click: §fOpen General Settings"
+            ));
         }
 
-        inv.setItem(48, createItem(Material.COMMAND_BLOCK, "§bGeneral Settings", "§7Edit Global Offset, Scale,", "§7and Rotation of the entire model."));
+        inv.setItem(48, createItem(Material.COMMAND_BLOCK, "§bGeneral Settings", "§7Edit Engine, Model ID, Scale,", "§7Global Offset, and Rotation."));
         inv.setItem(45, createItem(Material.EMERALD, "§a+ Add Component", "§7Adds a new solid component."));
         inv.setItem(49, createItem(Material.BARRIER, "§cClose Editor"));
 
@@ -105,7 +119,10 @@ public class DialogEditorManager implements Listener {
         inv.setItem(12, createItem(Material.ARMOR_STAND, "§eEquipment Slot", "§7Current: " + config.getString("type", "chest"), "", "§fClick to cycle (head, chest, waist, boots)"));
         inv.setItem(13, createItem(Material.DIAMOND, "§dRarity", "§7Current: " + config.getString("rarity", "epic"), "", "§fClick to cycle"));
         inv.setItem(14, createItem(Material.MINECART, "§aBlockbench Mode", "§7Current: " + config.getBoolean("blockbench", false), "", "§fClick to toggle"));
-        
+        inv.setItem(15, createItem(Material.END_CRYSTAL, "§dRender Engine", "§7Current: " + config.getString("engine", "dccosmetics"), "", "§fClick to toggle dccosmetics / modelengine"));
+        inv.setItem(16, createItem(Material.NAME_TAG, "§bmodel-id", "§7Current: §f" + config.getString("model-id", templateId), "§8Folder: ModelEngine/blueprints/dce/", "", "§aLeft-Click: §fCycle DCE .bbmodel blueprints", "§eDrop (Q): §fType exact blueprint ID in chat"));
+        inv.setItem(17, createPropertyItem("model-scale", config.getDouble("model-scale", 1.0)));
+
         inv.setItem(22, createItem(Material.ARROW, "§aBack to Main Menu"));
         player.openInventory(inv);
     }
@@ -267,6 +284,21 @@ public class DialogEditorManager implements Listener {
                 Bukkit.getScheduler().runTask(plugin, () -> applyStringShift(player, templateId, compName, input));
                 return;
             }
+            if (prop.equals("model-id")) {
+                awaitingChatInput.remove(player.getUniqueId());
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    File tf = plugin.getTemplateRegistry().getTemplateFile(templateId);
+                    if (tf != null) {
+                        YamlConfiguration yc = YamlConfiguration.loadConfiguration(tf);
+                        yc.set("model-id", input.trim());
+                        yc.set("engine", "modelengine");
+                        saveAndReload(tf, yc);
+                        player.sendMessage("§aSet model-id to §b" + input.trim() + " §a(engine: modelengine).");
+                    }
+                    openGeneralSettingsMenu(player, templateId);
+                });
+                return;
+            }
 
             try {
                 double val = Double.parseDouble(input);
@@ -303,6 +335,21 @@ public class DialogEditorManager implements Listener {
                 config.set("components.new_comp_" + count + ".type", "solid");
                 saveAndReload(file, config);
                 openMainMenu(player, templateId);
+            } else if (event.getSlot() == 47) {
+                if (event.isRightClick()) {
+                    openGeneralSettingsMenu(player, templateId);
+                } else {
+                    File tf = plugin.getTemplateRegistry().getTemplateFile(templateId);
+                    if (tf != null) {
+                        YamlConfiguration yc = YamlConfiguration.loadConfiguration(tf);
+                        String curEng = yc.getString("engine", "dccosmetics");
+                        String nextEng = "modelengine".equalsIgnoreCase(curEng) ? "dccosmetics" : "modelengine";
+                        yc.set("engine", nextEng);
+                        if (nextEng.equals("modelengine") && !yc.contains("model-id")) yc.set("model-id", templateId);
+                        saveAndReload(tf, yc);
+                        openMainMenu(player, templateId);
+                    }
+                }
             } else if (event.getSlot() == 48) {
                 openGeneralSettingsMenu(player, templateId);
             } else if (event.getCurrentItem().getType() == Material.PURPLE_DYE) {
@@ -339,6 +386,30 @@ public class DialogEditorManager implements Listener {
                 String next = "uncommon";
                 for (int i = 0; i < rarities.length; i++) if (rarities[i].equals(current)) next = rarities[(i + 1) % rarities.length];
                 config.set("rarity", next);
+                saveAndReload(file, config);
+                openGeneralSettingsMenu(player, templateId);
+                return;
+            } else if (event.getSlot() == 16) {
+                if (event.getClick() == org.bukkit.event.inventory.ClickType.DROP) {
+                    player.closeInventory();
+                    awaitingChatInput.put(player.getUniqueId(), templateId + ":GLOBAL:model-id");
+                    player.sendMessage("§eType the ModelEngine blueprint ID (in ModelEngine/blueprints/dce/) or 'cancel'.");
+                    return;
+                }
+                List<String> blueprints = listDceBlueprints(templateId);
+                String curModel = config.getString("model-id", templateId);
+                int idx = blueprints.indexOf(curModel);
+                String nextModel = blueprints.get((idx + 1) % blueprints.size());
+                config.set("model-id", nextModel);
+                config.set("engine", "modelengine");
+                saveAndReload(file, config);
+                openGeneralSettingsMenu(player, templateId);
+                return;
+            } else if (event.getSlot() == 15) {
+                String curEng = config.getString("engine", "dccosmetics");
+                String nextEng = "modelengine".equalsIgnoreCase(curEng) ? "dccosmetics" : "modelengine";
+                config.set("engine", nextEng);
+                if (nextEng.equals("modelengine") && !config.contains("model-id")) config.set("model-id", templateId);
                 saveAndReload(file, config);
                 openGeneralSettingsMenu(player, templateId);
                 return;
@@ -488,5 +559,20 @@ public class DialogEditorManager implements Listener {
         }
         
         saveAndReload(file, config);
+    }
+
+    private List<String> listDceBlueprints(String fallbackId) {
+        List<String> ids = new ArrayList<>();
+        File dceDir = new File(plugin.getDataFolder().getParentFile(), "ModelEngine" + File.separator + "blueprints" + File.separator + "dce");
+        if (dceDir.exists() && dceDir.isDirectory() && dceDir.listFiles() != null) {
+            for (File f : dceDir.listFiles()) {
+                if (f.isFile() && f.getName().endsWith(".bbmodel")) {
+                    ids.add(f.getName().substring(0, f.getName().length() - ".bbmodel".length()));
+                }
+            }
+        }
+        java.util.Collections.sort(ids);
+        if (!ids.contains(fallbackId)) ids.add(0, fallbackId);
+        return ids;
     }
 }

@@ -19,6 +19,14 @@ public class RandomScriptsManager {
     private CasinoClubAiService casinoClubAiService;
     private CasinoCatwalkService casinoCatwalkService;
     private LaserGateService laserGateService;
+    private RandomAdminToolsService adminToolsService;
+    private SlumsWorldService slumsWorldService;
+    private SlumsAiService slumsAiService;
+    private SlumsOperationsService slumsOperationsService;
+    private SlumsEnvironmentService slumsEnvironmentService;
+    private PortAiService portAiService;
+    private HighlandsWildlifeService highlandsWildlifeService;
+    private WorldSplashListener worldSplashListener;
 
     public RandomScriptsManager(DCCosmetics plugin) {
         this.plugin = plugin;
@@ -46,6 +54,32 @@ public class RandomScriptsManager {
 
         this.laserGateService = new LaserGateService(plugin);
         this.laserGateService.init();
+
+        this.adminToolsService = new RandomAdminToolsService(plugin);
+        this.adminToolsService.init();
+
+        this.slumsWorldService = new SlumsWorldService(plugin);
+        this.slumsWorldService.init();
+
+        this.slumsAiService = new SlumsAiService(plugin, this.slumsWorldService);
+        this.slumsAiService.init();
+
+        this.slumsOperationsService = new SlumsOperationsService(plugin, this.slumsWorldService, this.slumsAiService.getTrustStore());
+        this.slumsEnvironmentService = new SlumsEnvironmentService(plugin);
+        this.slumsOperationsService.setEnvironmentService(this.slumsEnvironmentService);
+        this.slumsOperationsService.init();
+        this.slumsEnvironmentService.init();
+        this.slumsWorldService.setOperationsService(this.slumsOperationsService);
+        this.slumsWorldService.setEnvironmentService(this.slumsEnvironmentService);
+
+        this.portAiService = new PortAiService(plugin, this.slumsWorldService, this.slumsOperationsService);
+        this.portAiService.init();
+
+        this.highlandsWildlifeService = new HighlandsWildlifeService(plugin);
+        this.highlandsWildlifeService.init();
+
+        this.worldSplashListener = new WorldSplashListener(plugin);
+        this.worldSplashListener.init();
     }
 
     public void loadConfigs() {
@@ -56,9 +90,23 @@ public class RandomScriptsManager {
         if (casinoClubAiService != null) casinoClubAiService.loadConfig();
         if (casinoCatwalkService != null) casinoCatwalkService.loadConfig();
         if (laserGateService != null) laserGateService.loadConfig();
+        if (slumsWorldService != null) slumsWorldService.loadConfig();
+        if (slumsAiService != null) slumsAiService.loadConfig();
+        if (slumsOperationsService != null) slumsOperationsService.loadConfig();
+        if (slumsEnvironmentService != null) slumsEnvironmentService.loadConfig();
+        if (portAiService != null) portAiService.loadConfig();
+        if (highlandsWildlifeService != null) highlandsWildlifeService.loadConfig();
     }
 
     public void shutdown() {
+        if (worldSplashListener != null) worldSplashListener.shutdown();
+        if (highlandsWildlifeService != null) highlandsWildlifeService.shutdown();
+        if (portAiService != null) portAiService.shutdown();
+        if (slumsEnvironmentService != null) slumsEnvironmentService.shutdown();
+        if (slumsOperationsService != null) slumsOperationsService.shutdown();
+        if (slumsAiService != null) slumsAiService.shutdown();
+        if (slumsWorldService != null) slumsWorldService.shutdown();
+        if (adminToolsService != null) adminToolsService.shutdown();
         if (laserGateService != null) laserGateService.shutdown();
         if (casinoCatwalkService != null) casinoCatwalkService.shutdown();
         if (casinoClubAiService != null) casinoClubAiService.shutdown();
@@ -75,4 +123,12 @@ public class RandomScriptsManager {
     public @Nullable CasinoClubAiService getCasinoClubAiService() { return casinoClubAiService; }
     public @Nullable CasinoCatwalkService getCasinoCatwalkService() { return casinoCatwalkService; }
     public @Nullable LaserGateService getLaserGateService() { return laserGateService; }
+    public @Nullable RandomAdminToolsService getAdminToolsService() { return adminToolsService; }
+    public @Nullable SlumsWorldService getSlumsWorldService() { return slumsWorldService; }
+    public @Nullable SlumsAiService getSlumsAiService() { return slumsAiService; }
+    public @Nullable SlumsOperationsService getSlumsOperationsService() { return slumsOperationsService; }
+    public @Nullable SlumsEnvironmentService getSlumsEnvironmentService() { return slumsEnvironmentService; }
+    public @Nullable PortAiService getPortAiService() { return portAiService; }
+    public @Nullable HighlandsWildlifeService getHighlandsWildlifeService() { return highlandsWildlifeService; }
+    public @Nullable WorldSplashListener getWorldSplashListener() { return worldSplashListener; }
 }

@@ -291,6 +291,41 @@ public final class GuildsHook {
         return false;
     }
 
+    public static boolean depositGuildBank(Player actor, String guildName, double amount) {
+        if (amount <= 0.0 || !isAvailable()) return amount <= 0.0;
+        try {
+            Object api = getGuildsApi();
+            Object handler = invoke(api, "getGuildHandler");
+            Object guild = actor != null ? resolveGuildObject(api, actor.getUniqueId(), actor) : null;
+            if (guild == null && handler != null && guildName != null && !guildName.isBlank()) {
+                for (Object g : getAllGuildObjects(handler)) {
+                    String gId = safeString(invoke(g, "getId"), "");
+                    String gName = safeString(invoke(g, "getName"), "");
+                    if (gId.equalsIgnoreCase(guildName) || gName.equalsIgnoreCase(guildName)) {
+                        guild = g;
+                        break;
+                    }
+                }
+            }
+            if (guild != null) {
+                double cur = safeDouble(invoke(guild, "getBalance"), 0.0);
+                double next = cur + amount;
+                try {
+                    Method setBal = guild.getClass().getMethod("setBalance", double.class);
+                    setBal.setAccessible(true);
+                    setBal.invoke(guild, next);
+                    saveGuildData(api, handler, guild);
+                    return true;
+                } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+        if (guildName != null && !guildName.contains(" ")) {
+            long rounded = Math.round(amount);
+            return Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "guild admin bank deposit " + guildName + " " + rounded);
+        }
+        return false;
+    }
+
     public static boolean setGuildTier(Player actor, String guildName, int nextLevel) {
         if (actor == null || nextLevel < 1 || !isAvailable()) return false;
         if (setGuildTierByTarget(null, actor, nextLevel)) return true;

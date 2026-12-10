@@ -120,46 +120,55 @@ public class CosmeticsGUI implements InventoryHolder {
 
     public void handleClick(Player clicker, int slot, ClickType clickType) {
         // Handle Rarity Clicks
-        if (slot == 2) { state.setSelectedRarity("uncommon"); build(); }
-        else if (slot == 3) { state.setSelectedRarity("rare"); build(); }
-        else if (slot == 4) { state.setSelectedRarity("epic"); build(); }
-        else if (slot == 5) { state.setSelectedRarity("legendary"); build(); }
+        if (slot == 2) { state.setSelectedRarity("uncommon"); build(); clicker.playSound(clicker.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.7f, 1.2f); }
+        else if (slot == 3) { state.setSelectedRarity("rare"); build(); clicker.playSound(clicker.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.7f, 1.2f); }
+        else if (slot == 4) { state.setSelectedRarity("epic"); build(); clicker.playSound(clicker.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.7f, 1.2f); }
+        else if (slot == 5) { state.setSelectedRarity("legendary"); build(); clicker.playSound(clicker.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.7f, 1.2f); }
 
         // Handle Type Clicks
-        else if (slot == 11) { state.setSelectedType("head"); state.setViewedCosmeticId(null); build(); }
-        else if (slot == 12) { state.setSelectedType("chest"); state.setViewedCosmeticId(null); build(); }
-        else if (slot == 13) { state.setSelectedType("waist"); state.setViewedCosmeticId(null); build(); }
-        else if (slot == 14) { state.setSelectedType("boots"); state.setViewedCosmeticId(null); build(); }
-        else if (slot == 15) { state.setSelectedType("sword"); state.setViewedCosmeticId(null); build(); }
+        else if (slot == 11) { state.setSelectedType("head"); state.setViewedCosmeticId(null); build(); clicker.playSound(clicker.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.7f, 1.2f); }
+        else if (slot == 12) { state.setSelectedType("chest"); state.setViewedCosmeticId(null); build(); clicker.playSound(clicker.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.7f, 1.2f); }
+        else if (slot == 13) { state.setSelectedType("waist"); state.setViewedCosmeticId(null); build(); clicker.playSound(clicker.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.7f, 1.2f); }
+        else if (slot == 14) { state.setSelectedType("boots"); state.setViewedCosmeticId(null); build(); clicker.playSound(clicker.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.7f, 1.2f); }
+        else if (slot == 15) { state.setSelectedType("sword"); state.setViewedCosmeticId(null); build(); clicker.playSound(clicker.getLocation(), org.bukkit.Sound.UI_BUTTON_CLICK, 0.7f, 1.2f); }
 
         // Handle Back / External Navigation
         else if (slot == 49) {
             clicker.closeInventory();
             clicker.performCommand("menu");
         }
-        else if (slot == 9) { clicker.performCommand("chatcolor"); }
-        else if (slot == 18) { clicker.performCommand("tagmenu"); }
+        else if (slot == 9) {
+            clicker.closeInventory();
+            clicker.performCommand("chatcolor");
+        }
+        else if (slot == 18) {
+            clicker.closeInventory();
+            clicker.performCommand("tagmenu");
+        }
 
 
         // 1. Handle clicking a cosmetic to view its colors
-        else if (slot >= 20 && slot <= 33 && clicker.getOpenInventory().getItem(slot) != null) {
-            Material clickedType = clicker.getOpenInventory().getItem(slot).getType();
-            if (clickedType != Material.BLACK_STAINED_GLASS_PANE && clickedType != Material.AIR) {
-                String clickedName = ChatColor.stripColor(clicker.getOpenInventory().getItem(slot).getItemMeta().getDisplayName());
-                state.setViewedCosmeticId(clickedName);
-                build(); // Refresh the GUI to show the colors on the bottom row
+        else if (slot >= 20 && slot <= 33 && slot < inventory.getSize()) {
+            ItemStack clickedItem = inventory.getItem(slot);
+            if (clickedItem != null && clickedItem.getType() != Material.BLACK_STAINED_GLASS_PANE && clickedItem.getType() != Material.AIR) {
+                ItemMeta meta = clickedItem.getItemMeta();
+                if (meta != null && meta.hasDisplayName()) {
+                    String clickedName = ChatColor.stripColor(meta.getDisplayName());
+                    state.setViewedCosmeticId(clickedName);
+                    build(); // Refresh the GUI to show the colors on the bottom row
+                }
             }
         }
 
         // 2. Handle clicking a color on the bottom row to EQUIP it
-        else if (slot >= 38 && slot <= 43 && state.getViewedCosmeticId() != null) {
-            ItemStack clickedItem = clicker.getOpenInventory().getItem(slot);
+        else if (slot >= 38 && slot <= 43 && slot < inventory.getSize() && state.getViewedCosmeticId() != null) {
+            ItemStack clickedItem = inventory.getItem(slot);
 
             // Safety check: Make sure it's not air, not glass, has meta, AND has lore!
             if (clickedItem != null && clickedItem.getType() != Material.AIR && clickedItem.getType() != Material.BLACK_STAINED_GLASS_PANE) {
                 ItemMeta meta = clickedItem.getItemMeta();
 
-                if (meta != null && meta.hasLore() && !meta.getLore().isEmpty()) {
+                if (meta != null && meta.hasLore() && meta.getLore() != null && !meta.getLore().isEmpty()) {
                     clicker.closeInventory();
 
                     // Read the hex code from the lore safely
@@ -181,7 +190,7 @@ public class CosmeticsGUI implements InventoryHolder {
 
     private ItemStack createFilterItem(Material defaultMat, Material selectedMat, String name, ChatColor color, String currentState) {
         Material mat = name.equalsIgnoreCase(currentState) ? selectedMat : defaultMat;
-        ItemStack item = createItem(mat, color + capitalize(name));
+        ItemStack item = createItem(mat, color + ("waist".equalsIgnoreCase(name) ? "Leggings" : capitalize(name)));
         if (name.equalsIgnoreCase(currentState)) {
             ItemMeta meta = item.getItemMeta();
             List<String> lore = new ArrayList<>();
@@ -210,6 +219,7 @@ public class CosmeticsGUI implements InventoryHolder {
     }
 
     private String capitalize(String str) {
+        if (str == null || str.isEmpty()) return "";
         return str.substring(0, 1).toUpperCase() + str.substring(1).toLowerCase();
     }
 

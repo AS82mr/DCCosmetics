@@ -23,13 +23,16 @@ import java.util.logging.Logger;
 public class DatabaseManager {
 
     private final Logger log = DCCosmetics.getInstance().getLogger();
+    private final boolean sandboxMode;
     private Connection connection;
     private boolean useMySQL = false;
     private File sqliteFile;
     private String host, port, database, username, password;
+    private volatile Thread dbWorkerThread;
     private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "DCEssentials-DB-Worker");
         t.setDaemon(true);
+        dbWorkerThread = t;
         return t;
     });
 
@@ -38,11 +41,103 @@ public class DatabaseManager {
     private final Map<UUID, Set<String>> metNpcsCache = new ConcurrentHashMap<>();
     private final Map<UUID, Set<String>> claimedStagesCache = new ConcurrentHashMap<>();
 
+    public DatabaseManager() {
+        this.sandboxMode = false;
+    }
+
+    /**
+     * Isolated standalone SQLite constructor used for cloned-DB sandbox diagnostics.
+     */
+    public DatabaseManager(File standaloneSqliteFile) {
+        this.sandboxMode = true;
+        this.useMySQL = false;
+        this.sqliteFile = standaloneSqliteFile;
+    }
+
+    private boolean isBlockedProductionSandboxUuid(UUID uuid) {
+        return !sandboxMode && dc.dcessentials.modules.diagnostics.SandboxContext.isSandboxUuid(uuid);
+    }
+
+    public File getSqliteFile() {
+        return sqliteFile;
+    }
+
     public void executeAsync(Runnable task) {
         if (dbExecutor.isShutdown() || !DCCosmetics.getInstance().isEnabled()) {
             task.run();
         } else {
             dbExecutor.submit(task);
+        }
+    }
+
+    /**
+     * Drains all previously submitted async database tasks on the worker executor so a
+     * synchronous write never gets overwritten later by an older queued async write.
+     */
+    public boolean flushAsyncWrites(long timeoutMs) {
+        if (dbExecutor.isShutdown() || Thread.currentThread() == dbWorkerThread) {
+            return true;
+        }
+        try {
+            dbExecutor.submit(() -> {}).get(Math.max(100L, timeoutMs), TimeUnit.MILLISECONDS);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Initializes an isolated SQLite connection pointed strictly at {@code sqliteFile}
+     * without touching live server plugin configuration or MySQL migration logic.
+     */
+    public synchronized void initStandaloneSqlite() {
+        this.useMySQL = false;
+        if (sqliteFile != null && sqliteFile.getParentFile() != null && !sqliteFile.getParentFile().exists()) {
+            sqliteFile.getParentFile().mkdirs();
+        }
+        connect();
+        createTables();
+    }
+
+    /**
+     * Creates a consistent snapshot of the live SQLite database into {@code destinationFile}
+     * using SQLite {@code VACUUM INTO} (safe while WAL mode is active), falling back to a
+     * WAL checkpoint + file copy if needed. Never modifies {@code destinationFile} in-place on source.
+     */
+    public synchronized boolean cloneSqliteToSandbox(File destinationFile) {
+        if (destinationFile == null || useMySQL || sqliteFile == null || !sqliteFile.exists()) {
+            return false;
+        }
+        try {
+            if (destinationFile.getParentFile() != null && !destinationFile.getParentFile().exists()) {
+                destinationFile.getParentFile().mkdirs();
+            }
+            if (destinationFile.exists()) {
+                destinationFile.delete();
+            }
+            // Remove stale WAL/SHM sidecars for previous sandbox snapshot if present
+            new File(destinationFile.getAbsolutePath() + "-wal").delete();
+            new File(destinationFile.getAbsolutePath() + "-shm").delete();
+
+            String escapedPath = destinationFile.getAbsolutePath().replace("'", "''");
+            try (Statement st = getConnection().createStatement()) {
+                st.execute("PRAGMA wal_checkpoint(PASSIVE);");
+                st.execute("VACUUM INTO '" + escapedPath + "';");
+                return destinationFile.exists() && destinationFile.length() > 0L;
+            } catch (SQLException vacuumEx) {
+                log.info("[Database] VACUUM INTO unavailable (" + vacuumEx.getMessage() + "); falling back to checkpoint copy.");
+                try (Statement st = getConnection().createStatement()) {
+                    st.execute("PRAGMA wal_checkpoint(TRUNCATE);");
+                } catch (SQLException ignored) {}
+                Files.copy(sqliteFile.toPath(), destinationFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                return destinationFile.exists();
+            }
+        } catch (Throwable t) {
+            log.warning("[Database] Failed cloning SQLite to sandbox (" + destinationFile.getName() + "): " + t.getMessage());
+            return false;
         }
     }
 
@@ -386,8 +481,68 @@ public class DatabaseManager {
                 s.executeUpdate("CREATE INDEX idx_dce_dancer_pole_total ON dce_casino_dancer_pole_tips(pole_id, total_tipped)");
             } catch (SQLException ignored) {}
 
-            s.executeUpdate("REPLACE INTO dce_meta (k, v) VALUES ('schema_version', '3')");
-            log.info("[Database] All core tables (schema v3) verified and ready.");
+            // 13. Abyssal Dimension Persistence (isolated inventories, mirrors, anchors & toggle state)
+            String bigText = useMySQL ? "MEDIUMTEXT" : "TEXT";
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_abyssal_players (" +
+                    "uuid VARCHAR(36) PRIMARY KEY, " +
+                    "mode VARCHAR(16) NOT NULL DEFAULT 'REAL_WORLD', " +
+                    "real_inv " + bigText + ", " +
+                    "abyssal_inv " + bigText + ", " +
+                    "transfer_stash " + bigText + ", " +
+                    "discovered_mirrors TEXT, " +
+                    "return_world VARCHAR(64), " +
+                    "return_x DOUBLE NOT NULL DEFAULT 0, " +
+                    "return_y DOUBLE NOT NULL DEFAULT 0, " +
+                    "return_z DOUBLE NOT NULL DEFAULT 0, " +
+                    "return_yaw FLOAT NOT NULL DEFAULT 0, " +
+                    "return_pitch FLOAT NOT NULL DEFAULT 0, " +
+                    "updated_at BIGINT NOT NULL DEFAULT 0)" + ddlSuffix());
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_abyssal_state (" +
+                    "state_key VARCHAR(64) PRIMARY KEY, " +
+                    "state_value " + bigText + ", " +
+                    "updated_at BIGINT NOT NULL DEFAULT 0)" + ddlSuffix());
+
+            // 14. DCNPC v2 Multi-Arc Storyline, Choices, Faction Reputation & Memory Persistence (v5)
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_story_quests (" +
+                    "uuid VARCHAR(36) NOT NULL, " +
+                    "quest_id VARCHAR(96) NOT NULL, " +
+                    "status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE', " +
+                    "step_index INT NOT NULL DEFAULT 0, " +
+                    "progress_data TEXT, " +
+                    "choice_key VARCHAR(64), " +
+                    "started_at BIGINT NOT NULL DEFAULT 0, " +
+                    "updated_at BIGINT NOT NULL DEFAULT 0, " +
+                    "PRIMARY KEY(uuid, quest_id))" + ddlSuffix());
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_story_flags (" +
+                    "uuid VARCHAR(36) NOT NULL, " +
+                    "flag_key VARCHAR(96) NOT NULL, " +
+                    "flag_value VARCHAR(255) NOT NULL DEFAULT 'true', " +
+                    "updated_at BIGINT NOT NULL DEFAULT 0, " +
+                    "PRIMARY KEY(uuid, flag_key))" + ddlSuffix());
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_story_reputation (" +
+                    "uuid VARCHAR(36) NOT NULL, " +
+                    "faction_id VARCHAR(32) NOT NULL, " +
+                    "standing INT NOT NULL DEFAULT 0, " +
+                    "updated_at BIGINT NOT NULL DEFAULT 0, " +
+                    "PRIMARY KEY(uuid, faction_id))" + ddlSuffix());
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_story_memories (" +
+                    "uuid VARCHAR(36) NOT NULL, " +
+                    "shard_id VARCHAR(64) NOT NULL, " +
+                    "unlocked_at BIGINT NOT NULL DEFAULT 0, " +
+                    "PRIMARY KEY(uuid, shard_id))" + ddlSuffix());
+
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS dce_story_met (" +
+                    "uuid VARCHAR(36) NOT NULL, " +
+                    "char_id VARCHAR(64) NOT NULL, " +
+                    "first_met_at BIGINT NOT NULL DEFAULT 0, " +
+                    "PRIMARY KEY(uuid, char_id))" + ddlSuffix());
+
+            s.executeUpdate("REPLACE INTO dce_meta (k, v) VALUES ('schema_version', '5')");
+            log.info("[Database] All core tables (schema v5) verified and ready.");
         } catch (SQLException e) {
             log.warning("[Database] Error creating database tables: " + e.getMessage());
         }
@@ -443,6 +598,10 @@ public class DatabaseManager {
     // =========================================================================
 
     public void loadKeystoneSnapshot(UUID uuid, Consumer<Optional<KeystoneSnapshot>> callbackMainThread) {
+        if (uuid == null || isBlockedProductionSandboxUuid(uuid)) {
+            if (callbackMainThread != null) callbackMainThread.accept(Optional.empty());
+            return;
+        }
         executeAsync(() -> {
             Optional<KeystoneSnapshot> result = Optional.empty();
             synchronized (DatabaseManager.this) {
@@ -486,11 +645,16 @@ public class DatabaseManager {
 
     public void saveKeystoneSnapshotsBatch(Collection<KeystoneSnapshot> snapshots, boolean sync) {
         if (snapshots == null || snapshots.isEmpty()) return;
-        List<KeystoneSnapshot> copy = new ArrayList<>(snapshots);
+        List<KeystoneSnapshot> copy = new ArrayList<>();
+        for (KeystoneSnapshot snap : snapshots) {
+            if (snap != null && !isBlockedProductionSandboxUuid(snap.uuid())) {
+                copy.add(snap);
+            }
+        }
+        if (copy.isEmpty()) return;
         Runnable task = () -> {
             synchronized (DatabaseManager.this) {
-                try (PreparedStatement ps = getConnection().prepareStatement(
-                        "REPLACE INTO dce_keystones (uuid, tier, energy, micro, heat, overloaded, shield_until, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
+                try (PreparedStatement ps = getConnection().prepareStatement(keystoneUpsertSql())) {
                     for (KeystoneSnapshot snap : copy) {
                         bindSnapshot(ps, snap);
                         ps.addBatch();
@@ -502,6 +666,9 @@ public class DatabaseManager {
             }
         };
         if (sync || dbExecutor.isShutdown() || !DCCosmetics.getInstance().isEnabled()) {
+            if (sync) {
+                flushAsyncWrites(3000L);
+            }
             task.run();
         } else {
             dbExecutor.submit(task);
@@ -509,13 +676,32 @@ public class DatabaseManager {
     }
 
     private synchronized void writeKeystoneSnapshotSync(KeystoneSnapshot snap) {
-        try (PreparedStatement ps = getConnection().prepareStatement(
-                "REPLACE INTO dce_keystones (uuid, tier, energy, micro, heat, overloaded, shield_until, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
+        if (snap == null || isBlockedProductionSandboxUuid(snap.uuid())) return;
+        try (PreparedStatement ps = getConnection().prepareStatement(keystoneUpsertSql())) {
             bindSnapshot(ps, snap);
             ps.executeUpdate();
         } catch (SQLException e) {
             log.warning("[Database] Error saving Keystone snapshot: " + e.getMessage());
         }
+    }
+
+    private String keystoneUpsertSql() {
+        if (useMySQL) {
+            return "INSERT INTO dce_keystones (uuid, tier, energy, micro, heat, overloaded, shield_until, updated_at) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
+                    "tier = IF(VALUES(updated_at) >= updated_at, VALUES(tier), tier), " +
+                    "energy = IF(VALUES(updated_at) >= updated_at, VALUES(energy), energy), " +
+                    "micro = IF(VALUES(updated_at) >= updated_at, VALUES(micro), micro), " +
+                    "heat = IF(VALUES(updated_at) >= updated_at, VALUES(heat), heat), " +
+                    "overloaded = IF(VALUES(updated_at) >= updated_at, VALUES(overloaded), overloaded), " +
+                    "shield_until = IF(VALUES(updated_at) >= updated_at, VALUES(shield_until), shield_until), " +
+                    "updated_at = GREATEST(updated_at, VALUES(updated_at))";
+        }
+        return "INSERT INTO dce_keystones (uuid, tier, energy, micro, heat, overloaded, shield_until, updated_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(uuid) DO UPDATE SET " +
+                "tier = excluded.tier, energy = excluded.energy, micro = excluded.micro, heat = excluded.heat, " +
+                "overloaded = excluded.overloaded, shield_until = excluded.shield_until, updated_at = excluded.updated_at " +
+                "WHERE excluded.updated_at >= dce_keystones.updated_at";
     }
 
     private void bindSnapshot(PreparedStatement ps, KeystoneSnapshot snap) throws SQLException {
@@ -551,6 +737,10 @@ public class DatabaseManager {
     }
 
     public void loadPlayerTooltipMode(UUID uuid, Consumer<String> callback) {
+        if (uuid == null || isBlockedProductionSandboxUuid(uuid)) {
+            if (callback != null) callback.accept("COMPACT");
+            return;
+        }
         executeAsync(() -> {
             String mode = "COMPACT";
             synchronized (DatabaseManager.this) {
@@ -576,7 +766,7 @@ public class DatabaseManager {
     }
 
     public void savePlayerTooltipMode(UUID uuid, String mode) {
-        if (uuid == null || mode == null) return;
+        if (uuid == null || mode == null || isBlockedProductionSandboxUuid(uuid)) return;
         executeAsync(() -> {
             synchronized (DatabaseManager.this) {
                 try (PreparedStatement ps = getConnection().prepareStatement(
@@ -592,6 +782,7 @@ public class DatabaseManager {
     }
 
     public void loadRngPlayer(UUID uuid, dc.dcessentials.modules.rng.RngManager rng) {
+        if (uuid == null || isBlockedProductionSandboxUuid(uuid)) return;
         executeAsync(() -> {
             synchronized (DatabaseManager.this) {
                 try (PreparedStatement ps = getConnection().prepareStatement(
@@ -613,6 +804,7 @@ public class DatabaseManager {
     }
 
     public void saveRngPlayer(UUID uuid, String category, String selectedDrop, int rngXp) {
+        if (uuid == null || isBlockedProductionSandboxUuid(uuid)) return;
         executeAsync(() -> {
             synchronized (DatabaseManager.this) {
                 try (PreparedStatement ps = getConnection().prepareStatement(
@@ -630,6 +822,7 @@ public class DatabaseManager {
     }
 
     public void loadPityPlayer(UUID uuid, dc.dcessentials.modules.pity.PityManager pity) {
+        if (uuid == null || isBlockedProductionSandboxUuid(uuid)) return;
         executeAsync(() -> {
             synchronized (DatabaseManager.this) {
                 try (PreparedStatement ps = getConnection().prepareStatement(
@@ -650,6 +843,7 @@ public class DatabaseManager {
     }
 
     public void savePityPlayer(UUID uuid, String category, int counter) {
+        if (uuid == null || isBlockedProductionSandboxUuid(uuid)) return;
         executeAsync(() -> {
             synchronized (DatabaseManager.this) {
                 try (PreparedStatement ps = getConnection().prepareStatement(
@@ -674,6 +868,7 @@ public class DatabaseManager {
     }
 
     public void setQuestIndex(UUID uuid, int idx, String activeNode) {
+        if (uuid == null || isBlockedProductionSandboxUuid(uuid)) return;
         questIndexCache.put(uuid, idx);
         executeAsync(() -> {
             synchronized (DatabaseManager.this) {
@@ -701,11 +896,235 @@ public class DatabaseManager {
     }
 
     // =========================================================================
+    // DCNPC V2 MULTI-ARC STORYLINE, FLAGS, FACTION STANDING & MEMORY STORAGE
+    // =========================================================================
+
+    public record StoryQuestRow(String questId, String status, int stepIndex, String progressData, String choiceKey, long startedAt, long updatedAt) {}
+
+    public record StoryPlayerSnapshot(
+            Map<String, StoryQuestRow> quests,
+            Map<String, String> flags,
+            Map<String, Integer> reputation,
+            Set<String> memories,
+            Set<String> metChars
+    ) {}
+
+    public StoryPlayerSnapshot loadStorySnapshotSync(UUID uuid) {
+        Map<String, StoryQuestRow> quests = new LinkedHashMap<>();
+        Map<String, String> flags = new LinkedHashMap<>();
+        Map<String, Integer> rep = new LinkedHashMap<>();
+        Set<String> memories = new LinkedHashSet<>();
+        Set<String> met = new LinkedHashSet<>();
+        if (uuid == null || isBlockedProductionSandboxUuid(uuid)) {
+            return new StoryPlayerSnapshot(quests, flags, rep, memories, met);
+        }
+        String u = uuid.toString();
+        synchronized (DatabaseManager.this) {
+            try (PreparedStatement ps = getConnection().prepareStatement(
+                    "SELECT quest_id, status, step_index, progress_data, choice_key, started_at, updated_at FROM dce_story_quests WHERE uuid = ?")) {
+                ps.setString(1, u);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        String qid = rs.getString("quest_id");
+                        quests.put(qid.toLowerCase(Locale.ROOT), new StoryQuestRow(
+                                qid, rs.getString("status"), rs.getInt("step_index"),
+                                rs.getString("progress_data"), rs.getString("choice_key"),
+                                rs.getLong("started_at"), rs.getLong("updated_at")));
+                    }
+                }
+            } catch (SQLException e) {
+                log.warning("[Database] Error loading dce_story_quests: " + e.getMessage());
+            }
+            try (PreparedStatement ps = getConnection().prepareStatement(
+                    "SELECT flag_key, flag_value FROM dce_story_flags WHERE uuid = ?")) {
+                ps.setString(1, u);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        flags.put(rs.getString("flag_key").toLowerCase(Locale.ROOT), rs.getString("flag_value"));
+                    }
+                }
+            } catch (SQLException e) {
+                log.warning("[Database] Error loading dce_story_flags: " + e.getMessage());
+            }
+            try (PreparedStatement ps = getConnection().prepareStatement(
+                    "SELECT faction_id, standing FROM dce_story_reputation WHERE uuid = ?")) {
+                ps.setString(1, u);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        rep.put(rs.getString("faction_id").toLowerCase(Locale.ROOT), rs.getInt("standing"));
+                    }
+                }
+            } catch (SQLException e) {
+                log.warning("[Database] Error loading dce_story_reputation: " + e.getMessage());
+            }
+            try (PreparedStatement ps = getConnection().prepareStatement(
+                    "SELECT shard_id FROM dce_story_memories WHERE uuid = ?")) {
+                ps.setString(1, u);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) memories.add(rs.getString("shard_id").toLowerCase(Locale.ROOT));
+                }
+            } catch (SQLException e) {
+                log.warning("[Database] Error loading dce_story_memories: " + e.getMessage());
+            }
+            try (PreparedStatement ps = getConnection().prepareStatement(
+                    "SELECT char_id FROM dce_story_met WHERE uuid = ?")) {
+                ps.setString(1, u);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) met.add(rs.getString("char_id").toLowerCase(Locale.ROOT));
+                }
+            } catch (SQLException e) {
+                log.warning("[Database] Error loading dce_story_met: " + e.getMessage());
+            }
+        }
+        return new StoryPlayerSnapshot(quests, flags, rep, memories, met);
+    }
+
+    public void loadStorySnapshot(UUID uuid, Consumer<StoryPlayerSnapshot> callbackMainThread) {
+        if (uuid == null || isBlockedProductionSandboxUuid(uuid)) {
+            if (callbackMainThread != null) {
+                callbackMainThread.accept(new StoryPlayerSnapshot(Map.of(), Map.of(), Map.of(), Set.of(), Set.of()));
+            }
+            return;
+        }
+        executeAsync(() -> {
+            StoryPlayerSnapshot snap = loadStorySnapshotSync(uuid);
+            if (callbackMainThread != null) {
+                if (DCCosmetics.getInstance().isEnabled() && !Bukkit.isPrimaryThread()) {
+                    Bukkit.getScheduler().runTask(DCCosmetics.getInstance(), () -> callbackMainThread.accept(snap));
+                } else {
+                    callbackMainThread.accept(snap);
+                }
+            }
+        });
+    }
+
+    public void saveStoryQuest(UUID uuid, StoryQuestRow row) {
+        if (uuid == null || row == null || isBlockedProductionSandboxUuid(uuid)) return;
+        executeAsync(() -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_story_quests (uuid, quest_id, status, step_index, progress_data, choice_key, started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
+                    ps.setString(1, uuid.toString());
+                    ps.setString(2, row.questId().toLowerCase(Locale.ROOT));
+                    ps.setString(3, row.status() != null ? row.status() : "ACTIVE");
+                    ps.setInt(4, row.stepIndex());
+                    ps.setString(5, row.progressData() != null ? row.progressData() : "");
+                    ps.setString(6, row.choiceKey() != null ? row.choiceKey() : "");
+                    ps.setLong(7, row.startedAt());
+                    ps.setLong(8, row.updatedAt());
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_story_quests: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    public void saveStoryFlag(UUID uuid, String flagKey, String flagValue) {
+        if (uuid == null || flagKey == null || isBlockedProductionSandboxUuid(uuid)) return;
+        long now = System.currentTimeMillis();
+        executeAsync(() -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_story_flags (uuid, flag_key, flag_value, updated_at) VALUES (?, ?, ?, ?)")) {
+                    ps.setString(1, uuid.toString());
+                    ps.setString(2, flagKey.toLowerCase(Locale.ROOT));
+                    ps.setString(3, flagValue != null ? flagValue : "true");
+                    ps.setLong(4, now);
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_story_flags: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    public void saveStoryReputation(UUID uuid, String factionId, int standing) {
+        if (uuid == null || factionId == null || isBlockedProductionSandboxUuid(uuid)) return;
+        long now = System.currentTimeMillis();
+        executeAsync(() -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_story_reputation (uuid, faction_id, standing, updated_at) VALUES (?, ?, ?, ?)")) {
+                    ps.setString(1, uuid.toString());
+                    ps.setString(2, factionId.toLowerCase(Locale.ROOT));
+                    ps.setInt(3, standing);
+                    ps.setLong(4, now);
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_story_reputation: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    public void saveStoryMemory(UUID uuid, String shardId, boolean unlocked) {
+        if (uuid == null || shardId == null || isBlockedProductionSandboxUuid(uuid)) return;
+        long now = System.currentTimeMillis();
+        executeAsync(() -> {
+            synchronized (DatabaseManager.this) {
+                String sql = unlocked
+                        ? "REPLACE INTO dce_story_memories (uuid, shard_id, unlocked_at) VALUES (?, ?, ?)"
+                        : "DELETE FROM dce_story_memories WHERE uuid = ? AND shard_id = ?";
+                try (PreparedStatement ps = getConnection().prepareStatement(sql)) {
+                    ps.setString(1, uuid.toString());
+                    ps.setString(2, shardId.toLowerCase(Locale.ROOT));
+                    if (unlocked) ps.setLong(3, now);
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_story_memories: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    public void saveStoryMet(UUID uuid, String charId) {
+        if (uuid == null || charId == null || isBlockedProductionSandboxUuid(uuid)) return;
+        long now = System.currentTimeMillis();
+        executeAsync(() -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_story_met (uuid, char_id, first_met_at) VALUES (?, ?, ?)")) {
+                    ps.setString(1, uuid.toString());
+                    ps.setString(2, charId.toLowerCase(Locale.ROOT));
+                    ps.setLong(3, now);
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_story_met: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    public void wipeStoryProgress(UUID uuid, boolean keepMemories) {
+        if (uuid == null || isBlockedProductionSandboxUuid(uuid)) return;
+        executeAsync(() -> {
+            String u = uuid.toString();
+            synchronized (DatabaseManager.this) {
+                List<String> tables = new ArrayList<>(List.of("dce_story_quests", "dce_story_flags", "dce_story_reputation", "dce_story_met"));
+                if (!keepMemories) tables.add("dce_story_memories");
+                for (String t : tables) {
+                    try (PreparedStatement ps = getConnection().prepareStatement("DELETE FROM " + t + " WHERE uuid = ?")) {
+                        ps.setString(1, u);
+                        ps.executeUpdate();
+                    } catch (SQLException e) {
+                        log.warning("[Database] Error wiping " + t + ": " + e.getMessage());
+                    }
+                }
+            }
+        });
+    }
+
+    // =========================================================================
     // UNIFIED CLEARANCE LEVEL & HIGH-WATERMARK PROGRESSION FEATS
     // =========================================================================
 
     public void loadClearancePlayer(UUID uuid, BiConsumer<int[], Map<String, int[]>> callback) {
         if (uuid == null) return;
+        if (isBlockedProductionSandboxUuid(uuid)) {
+            if (callback != null) callback.accept(new int[]{0, 1, 1}, new HashMap<>());
+            return;
+        }
         executeAsync(() -> {
             int[] base = new int[]{0, 1, 1};
             Map<String, int[]> feats = new HashMap<>();
@@ -749,7 +1168,7 @@ public class DatabaseManager {
     }
 
     public void saveClearancePlayer(UUID uuid, int totalDcXp, int clearanceLevel, int highestRewardedLevel) {
-        if (uuid == null) return;
+        if (uuid == null || isBlockedProductionSandboxUuid(uuid)) return;
         executeAsync(() -> {
             synchronized (DatabaseManager.this) {
                 try (PreparedStatement ps = getConnection().prepareStatement(
@@ -768,7 +1187,7 @@ public class DatabaseManager {
     }
 
     public void saveProgressionFeat(UUID uuid, String featKey, int bestValue, int xpGranted) {
-        if (uuid == null || featKey == null) return;
+        if (uuid == null || featKey == null || isBlockedProductionSandboxUuid(uuid)) return;
         executeAsync(() -> {
             synchronized (DatabaseManager.this) {
                 try (PreparedStatement ps = getConnection().prepareStatement(
@@ -792,6 +1211,11 @@ public class DatabaseManager {
     public void loadForgeProfile(dc.dcessentials.modules.forge.PlayerForgeProfile profile, Runnable onCompleteMainThread) {
         if (profile == null) return;
         UUID uuid = profile.getUuid();
+        if (isBlockedProductionSandboxUuid(uuid)) {
+            profile.setLoaded(true);
+            if (onCompleteMainThread != null) onCompleteMainThread.run();
+            return;
+        }
         executeAsync(() -> {
             int bays = dc.dcessentials.modules.forge.PlayerForgeProfile.DEFAULT_BAYS;
             int totalForged = 0;
@@ -870,6 +1294,7 @@ public class DatabaseManager {
     public void saveForgeProfile(dc.dcessentials.modules.forge.PlayerForgeProfile profile, boolean sync) {
         if (profile == null) return;
         final UUID uuid = profile.getUuid();
+        if (isBlockedProductionSandboxUuid(uuid)) return;
         final int unlockedBays = profile.getUnlockedBays();
         final int totalForged = profile.getTotalForged();
         final long now = System.currentTimeMillis();
@@ -1421,6 +1846,162 @@ public class DatabaseManager {
             task.run();
         } else {
             dbExecutor.submit(task);
+        }
+    }
+
+    // =========================================================================
+    // ABYSSAL DIMENSION PERSISTENCE (Players, Anchors & Overlay/Bypass State)
+    // =========================================================================
+
+    public record AbyssalPlayerRow(
+            UUID uuid,
+            String mode,
+            String realInvB64,
+            String abyssalInvB64,
+            String transferStashEncoded,
+            String discoveredMirrorsJoined,
+            String returnWorld,
+            double returnX,
+            double returnY,
+            double returnZ,
+            float returnYaw,
+            float returnPitch,
+            long updatedAt
+    ) {}
+
+    public synchronized AbyssalPlayerRow loadAbyssalPlayerSync(UUID uuid) {
+        if (uuid == null || isBlockedProductionSandboxUuid(uuid)) return null;
+        try (PreparedStatement ps = getConnection().prepareStatement(
+                "SELECT mode, real_inv, abyssal_inv, transfer_stash, discovered_mirrors, " +
+                "return_world, return_x, return_y, return_z, return_yaw, return_pitch, updated_at " +
+                "FROM dce_abyssal_players WHERE uuid = ?")) {
+            ps.setString(1, uuid.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                return new AbyssalPlayerRow(
+                        uuid,
+                        rs.getString("mode"),
+                        rs.getString("real_inv"),
+                        rs.getString("abyssal_inv"),
+                        rs.getString("transfer_stash"),
+                        rs.getString("discovered_mirrors"),
+                        rs.getString("return_world"),
+                        rs.getDouble("return_x"),
+                        rs.getDouble("return_y"),
+                        rs.getDouble("return_z"),
+                        rs.getFloat("return_yaw"),
+                        rs.getFloat("return_pitch"),
+                        rs.getLong("updated_at")
+                );
+            }
+        } catch (SQLException e) {
+            log.warning("[Database] Error loading dce_abyssal_players for " + uuid + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    public synchronized List<AbyssalPlayerRow> loadAllAbyssalPlayersSync() {
+        List<AbyssalPlayerRow> out = new ArrayList<>();
+        try (Statement s = getConnection().createStatement();
+             ResultSet rs = s.executeQuery(
+                     "SELECT uuid, mode, real_inv, abyssal_inv, transfer_stash, discovered_mirrors, " +
+                     "return_world, return_x, return_y, return_z, return_yaw, return_pitch, updated_at " +
+                     "FROM dce_abyssal_players")) {
+            while (rs.next()) {
+                try {
+                    UUID uid = UUID.fromString(rs.getString("uuid"));
+                    out.add(new AbyssalPlayerRow(
+                            uid,
+                            rs.getString("mode"),
+                            rs.getString("real_inv"),
+                            rs.getString("abyssal_inv"),
+                            rs.getString("transfer_stash"),
+                            rs.getString("discovered_mirrors"),
+                            rs.getString("return_world"),
+                            rs.getDouble("return_x"),
+                            rs.getDouble("return_y"),
+                            rs.getDouble("return_z"),
+                            rs.getFloat("return_yaw"),
+                            rs.getFloat("return_pitch"),
+                            rs.getLong("updated_at")
+                    ));
+                } catch (IllegalArgumentException ignored) {}
+            }
+        } catch (SQLException e) {
+            log.warning("[Database] Error loading all dce_abyssal_players: " + e.getMessage());
+        }
+        return out;
+    }
+
+    public void saveAbyssalPlayer(AbyssalPlayerRow row, boolean sync) {
+        if (row == null || row.uuid() == null || isBlockedProductionSandboxUuid(row.uuid())) return;
+        Runnable task = () -> {
+            synchronized (DatabaseManager.this) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_abyssal_players (" +
+                        "uuid, mode, real_inv, abyssal_inv, transfer_stash, discovered_mirrors, " +
+                        "return_world, return_x, return_y, return_z, return_yaw, return_pitch, updated_at) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                    ps.setString(1, row.uuid().toString());
+                    ps.setString(2, row.mode() != null ? row.mode() : "REAL_WORLD");
+                    ps.setString(3, row.realInvB64() != null ? row.realInvB64() : "");
+                    ps.setString(4, row.abyssalInvB64() != null ? row.abyssalInvB64() : "");
+                    ps.setString(5, row.transferStashEncoded() != null ? row.transferStashEncoded() : "");
+                    ps.setString(6, row.discoveredMirrorsJoined() != null ? row.discoveredMirrorsJoined() : "");
+                    ps.setString(7, row.returnWorld() != null ? row.returnWorld() : "");
+                    ps.setDouble(8, row.returnX());
+                    ps.setDouble(9, row.returnY());
+                    ps.setDouble(10, row.returnZ());
+                    ps.setFloat(11, row.returnYaw());
+                    ps.setFloat(12, row.returnPitch());
+                    ps.setLong(13, row.updatedAt() > 0L ? row.updatedAt() : System.currentTimeMillis());
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    log.warning("[Database] Error saving dce_abyssal_players for " + row.uuid() + ": " + e.getMessage());
+                }
+            }
+        };
+        if (sync || dbExecutor.isShutdown() || !DCCosmetics.getInstance().isEnabled()) {
+            task.run();
+        } else {
+            dbExecutor.submit(task);
+        }
+    }
+
+    public synchronized String getAbyssalStateSync(String key) {
+        if (key == null || key.isBlank()) return null;
+        try (PreparedStatement ps = getConnection().prepareStatement(
+                "SELECT state_value FROM dce_abyssal_state WHERE state_key = ?")) {
+            ps.setString(1, key);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return rs.getString("state_value");
+            }
+        } catch (SQLException e) {
+            log.warning("[Database] Error reading dce_abyssal_state key=" + key + ": " + e.getMessage());
+        }
+        return null;
+    }
+
+    public synchronized void setAbyssalStateSync(String key, String value) {
+        if (key == null || key.isBlank()) return;
+        try {
+            if (value == null) {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "DELETE FROM dce_abyssal_state WHERE state_key = ?")) {
+                    ps.setString(1, key);
+                    ps.executeUpdate();
+                }
+            } else {
+                try (PreparedStatement ps = getConnection().prepareStatement(
+                        "REPLACE INTO dce_abyssal_state (state_key, state_value, updated_at) VALUES (?, ?, ?)")) {
+                    ps.setString(1, key);
+                    ps.setString(2, value);
+                    ps.setLong(3, System.currentTimeMillis());
+                    ps.executeUpdate();
+                }
+            }
+        } catch (SQLException e) {
+            log.warning("[Database] Error writing dce_abyssal_state key=" + key + ": " + e.getMessage());
         }
     }
 

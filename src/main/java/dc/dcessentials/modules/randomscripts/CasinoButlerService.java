@@ -1474,6 +1474,7 @@ public class CasinoButlerService implements Listener, CommandExecutor, TabComple
         npc.setProtected(true);
         try {
             npc.data().set("should-save", false);
+            npc.data().setPersistent(NPC.Metadata.COLLIDABLE, false);
             npc.data().setPersistent(NPC.Metadata.NAMEPLATE_VISIBLE, false);
             npc.data().setPersistent("nameplate-visible", false);
         } catch (Throwable ignored) {}
@@ -1483,6 +1484,9 @@ public class CasinoButlerService implements Listener, CommandExecutor, TabComple
             npc.destroy();
             DCMessage.sendError(caller, "Failed summoning host NPC at backstage spot — check chunk/spawn coordinates.");
             return;
+        }
+        if (npc.getEntity() instanceof org.bukkit.entity.LivingEntity le) {
+            try { le.setCollidable(false); } catch (Throwable ignored) {}
         }
 
         hideEntityVanillaNametag(npc.getEntity());
@@ -1864,9 +1868,15 @@ public class CasinoButlerService implements Listener, CommandExecutor, TabComple
                     long elapsed = now - session.phaseEnteredAtMs;
                     double distOutsideSpotSq = horizontalDistSq(npcLoc, session.outsideDoorSpot);
                     double distDoorMidSq = horizontalDistSq(npcLoc, session.doorMidpoint);
-                    if (distOutsideSpotSq <= 2.25 || distDoorMidSq <= 5.0 || elapsed > 8000L) {
+                    if (!session.holdingDoorOpen && (distOutsideSpotSq <= 9.0 || distDoorMidSq <= 9.0)) {
                         acquireDoorOpen(station, session.sessionId);
                         session.holdingDoorOpen = true;
+                    }
+                    if (distOutsideSpotSq <= 2.4 || distDoorMidSq <= 5.0 || elapsed > 6000L) {
+                        if (!session.holdingDoorOpen) {
+                            acquireDoorOpen(station, session.sessionId);
+                            session.holdingDoorOpen = true;
+                        }
                         session.phase = SessionPhase.ENTERING_BACKSTAGE;
                         session.phaseEnteredAtMs = now;
                         session.lastProgressAtMs = now;
@@ -1877,14 +1887,14 @@ public class CasinoButlerService implements Listener, CommandExecutor, TabComple
                         if (!npc.getNavigator().isNavigating()) {
                             npc.getNavigator().setTarget(session.outsideDoorSpot);
                         }
-                        nudgeDoorwayIfStalled(session, session.outsideDoorSpot, now, 2200L);
+                        nudgeDoorwayIfStalled(session, session.outsideDoorSpot, now, 900L);
                     }
                 }
                 case ENTERING_BACKSTAGE -> {
                     long elapsed = now - session.phaseEnteredAtMs;
                     double inwardProgress = -signedProgress(npcLoc, session.doorMidpoint, session.outDir);
                     double distSpawnSq = sameWorldDistSq(npcLoc, station.getSpawnLocation());
-                    if (inwardProgress >= 1.15 || distSpawnSq <= 2.25 || elapsed > 5500L) {
+                    if (inwardProgress >= 0.85 || distSpawnSq <= 2.25 || elapsed > 4000L) {
                         if (session.holdingDoorOpen) {
                             releaseDoorOpen(station, session.sessionId);
                             session.holdingDoorOpen = false;
@@ -1894,7 +1904,7 @@ public class CasinoButlerService implements Listener, CommandExecutor, TabComple
                         if (!npc.getNavigator().isNavigating()) {
                             npc.getNavigator().setTarget(station.getSpawnLocation());
                         }
-                        nudgeDoorwayIfStalled(session, station.getSpawnLocation(), now, 1400L);
+                        nudgeDoorwayIfStalled(session, station.getSpawnLocation(), now, 750L);
                     }
                 }
             }
@@ -1920,12 +1930,15 @@ public class CasinoButlerService implements Listener, CommandExecutor, TabComple
 
         Location next = cur.clone().add(delta);
         if (!isPassableNpcColumn(next.getBlock())) {
+            boolean nearOpenDoor = session.holdingDoorOpen
+                    && session.doorMidpoint != null
+                    && horizontalDistSq(cur, session.doorMidpoint) <= 12.0;
             Block feet = next.getBlock();
             Block head = feet.getRelative(BlockFace.UP);
             Block aboveHead = head.getRelative(BlockFace.UP);
             if (isPassableForNpc(head) && isPassableForNpc(aboveHead)) {
                 next.setY(Math.floor(cur.getY()) + 1.0);
-            } else {
+            } else if (!nearOpenDoor) {
                 Vector perp = new Vector(-delta.getZ(), 0, delta.getX());
                 Location s1 = cur.clone().add(perp);
                 Location s2 = cur.clone().subtract(perp);
@@ -2431,6 +2444,10 @@ public class CasinoButlerService implements Listener, CommandExecutor, TabComple
         }
 
         player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 0.65f, 1.55f);
+        if (plugin.getStoryDialogueRouter() != null) {
+            plugin.getStoryDialogueRouter().recordObjectiveProgress(
+                    player, dc.dcessentials.modules.npc.model.StageActionType.CASINO_TIP_OR_PLAY, "club_performer_or_bell", 1);
+        }
         String prefixSpeaker = switch (section) {
             case VIP -> "&#FACC15VIP Butler: &#FDE68AVery good, " + resolveHonorificWord(player) + " — ";
             case CLUB -> "&#EC4899Club Girl: &#FBCFE8Here ya go sweetie — ";
@@ -3272,7 +3289,7 @@ public class CasinoButlerService implements Listener, CommandExecutor, TabComple
         DCMessage.sendHelp(sender, "&#FFFFFF/casinobutler poles | delpole <id> &#CBD5E1- Inspect or remove pole performers");
         DCMessage.sendHelp(sender, "&#FFFFFF/casinobutler dancefloor <rebuild|mode|rush|status> &#CBD5E1- Control LED Dance Floor");
         DCMessage.sendHelp(sender, "&#FFFFFF/casinobutler catwalk <status|train|next|pause|resume|reload> &#CBD5E1- Control Supperclub Catwalk");
-        DCMessage.sendHelp(sender, "&#FFFFFF/casinobutler wand [table|vip|standing] &#CBD5E1- Get the Casino Staff converter wand");
+        DCMessage.sendHelp(sender, "&#FFFFFF/casinobutler wand [table|vip|standing|barman|bouncer|dj] &#CBD5E1- Get the Casino Staff converter wand");
         DCMessage.sendHelp(sender, "&#FFFFFF/casinobutler list | remove <id> | reload &#CBD5E1- Manage stations & config");
     }
 
@@ -3297,7 +3314,7 @@ public class CasinoButlerService implements Listener, CommandExecutor, TabComple
             String sub = args[0].toLowerCase(Locale.ROOT);
             String p = args[1].toLowerCase(Locale.ROOT);
             if (sub.equals("wand") || sub.equals("staffwand")) {
-                return List.of("table", "vip", "standing").stream().filter(s -> s.startsWith(p)).toList();
+                return List.of("table", "vip", "standing", "barman", "bouncer", "dj").stream().filter(s -> s.startsWith(p)).toList();
             }
             if (sub.equals("menu") || sub.equals("preview")) {
                 return List.of("standard", "vip", "club", "vipclub").stream().filter(s -> s.startsWith(p)).toList();

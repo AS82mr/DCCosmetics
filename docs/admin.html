@@ -28,23 +28,26 @@
       </div>
 
       <section class="wiki-sec" id="sec-admin-db">
-        <h2>SQLite / MySQL Schema v2 (<code>DatabaseManager</code>)</h2>
+        <h2>SQLite / MySQL Schema v5 (<code>DatabaseManager</code>)</h2>
         <div class="callout warn">
           <div class="callout-title">SQLite WAL Pre-Migration Backup</div>
-          <p>Before applying v2 column migrations, SQLite checkpoints WAL (<code>PRAGMA wal_checkpoint(TRUNCATE)</code>) and copies <code>data/database.db</code> into <code>data/backup/database-pre-v2-&lt;ts&gt;.db</code>.</p>
+          <p>Before applying schema migrations, SQLite checkpoints WAL (<code>PRAGMA wal_checkpoint(TRUNCATE)</code>) and copies <code>data/database.db</code> into <code>data/backup/database-pre-v2-&lt;ts&gt;.db</code>.</p>
         </div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Table</th><th>Columns / Primary Key</th><th>Purpose</th></tr></thead>
             <tbody>
               <tr><td class="nowrap-col"><code>dce_keystones</code></td><td><code>uuid (PK), tier, energy, heat, shield_until, micro, overloaded, updated_at</code></td><td>Persistent Keystone energy, Microcharge buffer, Heat, Overload lock, and newbie shield timestamps (flushed via <code>KeystonePersistence</code>).</td></tr>
-              <tr><td class="nowrap-col"><code>dce_meta</code></td><td><code>k (PK), v</code></td><td>Tracks <code>schema_version = 2</code>.</td></tr>
+              <tr><td class="nowrap-col"><code>dce_abyssal_players</code></td><td><code>uuid (PK), mode, real_inv, abyssal_inv, transfer_stash, discovered_mirrors, return_*</code></td><td>Isolated Real-World vs Abyssal inventories, Transfer Stashes, discovered Wormhole Mirrors, and return anchors (auto-migrates legacy <code>abyssal/players/*.yml</code>).</td></tr>
+              <tr><td class="nowrap-col"><code>dce_abyssal_state</code></td><td><code>state_key (PK), state_value, updated_at</code></td><td>Persists Abyssal machine anchors (<code>setrefiner</code>, <code>settransfer</code>, <code>setrealterminal</code>), helmet overlay toggle, admin bypass list, and spawn/exit backups across PlugMan reloads.</td></tr>
+              <tr><td class="nowrap-col"><code>dce_meta</code></td><td><code>k (PK), v</code></td><td>Tracks <code>schema_version = 5</code>.</td></tr>
               <tr><td class="nowrap-col"><code>dce_player_settings</code></td><td><code>uuid (PK), tooltip_mode</code></td><td>Stores player preference <code>COMPACT</code> or <code>EXPANDED</code> for <code>TooltipModeService</code>.</td></tr>
               <tr><td class="nowrap-col"><code>dce_cube_drops</code></td><td><code>uuid, hour_bucket, n</code> (PK: <code>uuid, hour_bucket</code>)</td><td>Hourly cap tracking for native cube drops (optional when enabled).</td></tr>
               <tr><td class="nowrap-col"><code>dce_pets_player</code></td><td><code>uuid (PK), active_pet_id, visibility_mode, auto_cast, pets_data, allies_data</code></td><td>Stores unlocked companions, XP, rarity overrides, and ally whitelist.</td></tr>
               <tr><td class="nowrap-col"><code>dce_item_tracking</code></td><td><code>instance_uuid (PK), item_id, user_uuid, user_name, location_type, world, x, y, z, vault_number, amount, last_seen</code></td><td>Live item tracking ledger across player inventories, containers, and PlayerVaults.</td></tr>
               <tr><td class="nowrap-col"><code>dce_rng_player</code> &amp; <code>dce_pity_player</code></td><td><code>uuid, category, selected_drop / current_tier, *_xp</code></td><td>Active RNG Meter selections, XP, and deterministic Pity tiers.</td></tr>
-              <tr><td class="nowrap-col"><code>dce_quest_progress</code></td><td><code>uuid (PK), quest_index, active_node, met_npcs, claimed_stages</code></td><td>25-node storyline questline progression.</td></tr>
+              <tr><td class="nowrap-col"><code>dce_story_quests</code> &amp; <code>dce_story_flags</code></td><td><code>uuid, quest_id / flag_key</code></td><td>DCNPC v2 multi-arc storyline step progress, physical action counters, and branching conversation flags (plus <code>dce_story_reputation</code>, <code>dce_story_memories</code>, <code>dce_story_met</code>).</td></tr>
+              <tr><td class="nowrap-col"><code>dce_quest_progress</code></td><td><code>uuid (PK), quest_index, active_node, met_npcs, claimed_stages</code></td><td>Legacy storyline table preserved for backwards compatibility.</td></tr>
             </tbody>
           </table>
         </div>
@@ -93,8 +96,8 @@
             <h3>Server Mirror Paths</h3>
             <ul>
               <li><strong>Root Global Configs:</strong> <code>Survival\DCEssentials\config.yml</code>, <code>profile.yml</code>, <code>customise.yml</code>, <code>rarities.yml</code>, <code>enchants.yml</code>, <code>forge.yml</code></li>
-              <li><strong>Subsystem Config Folders:</strong> <code>Events\{events,casino_vip,casino_butler,casino_dancers,casino_dancefloor,casino_club_ai,casino_catwalk,casino_staff}.yml</code>, <code>RandomScripts\lasers.yml</code>, <code>drops\{rng_tables,pity_tables,loot_pools}.yml</code>, <code>items\{scrolls.yml,casino\,tool\rare\emp_charge.yml}</code>, <code>pets\pets_config.yml</code>, <code>guilds\{bastions.yml,snapshots\}</code></li>
-              <li><strong>Unified Database (SQLite &harr; MySQL):</strong> <code>data\database.db</code> (auto-migrates cleanly into MySQL when <code>database.type: mysql</code> is enabled; stores <code>dce_casino_vip_players</code>, <code>dce_guild_progression</code>, <code>dce_casino_butler_orders</code>, <code>dce_casino_dancer_tips</code>, <code>dce_casino_dancer_pole_tips</code>, Keystones, RNG, Pity, Forge, Bastions, Pets &amp; Item Tracking)</li>
+              <li><strong>Subsystem Config Folders:</strong> <code>Events\{events,casino_vip,casino_butler,casino_dancers,casino_dancefloor,casino_club_ai,casino_brain,casino_catwalk,casino_staff}.yml</code>, <code>slums\{ai,brain_memory,environment,operations,port_ai,port_brain,trust}.yml</code>, <code>npc\{cast\*.yml,arcs\*.yml,anchors.yml,zones.yml,decorations.yml}</code>, <code>RandomScripts\lasers.yml</code>, <code>drops\{rng_tables,pity_tables,loot_pools}.yml</code>, <code>items\{scrolls.yml,casino\,tool\rare\emp_charge.yml}</code>, <code>pets\pets_config.yml</code>, <code>guilds\{bastions.yml,snapshots\}</code></li>
+              <li><strong>Unified Database (SQLite &harr; MySQL):</strong> <code>data\database.db</code> (auto-migrates cleanly into MySQL when <code>database.type: mysql</code> is enabled; stores <code>dce_abyssal_players</code>, <code>dce_abyssal_state</code>, <code>dce_casino_vip_players</code>, <code>dce_guild_progression</code>, <code>dce_casino_butler_orders</code>, <code>dce_casino_dancer_tips</code>, <code>dce_casino_dancer_pole_tips</code>, Keystones, RNG, Pity, Forge, Bastions, Pets &amp; Item Tracking)</li>
               <li><strong>Keystone Items:</strong> <code>Survival\DCEssentials\items\keystone\{tesseract,chronolith,singularity,tesseract_cube}.yml</code></li>
               <li><strong>ItemsAdder Socket Scaling:</strong> <code>Survival\ItemsAdder\contents\lztooltips\configs\lztooltips.yml</code> (hex frames <code>26px/y16</code>; scroll icons <code>14px/y9</code>)</li>
               <li><strong>Pet VFX Blueprints:</strong> <code>Survival\ModelEngine\blueprints\DCE_Pets_VFX\dce_vfx_*.bbmodel</code></li>
@@ -104,6 +107,11 @@
       </section>
 
       <section class="wiki-sec" id="sec-admin-tools">
+        <h2>Sandboxed Crawler, Cloned-DB Race Testing &amp; Bug Radar</h2>
+        <div class="callout info" id="sec-admin-diag">
+          <div class="callout-title">Unattended Soak &amp; Cloned-DB Safety Architecture (<code>dc.dcessentials.modules.diagnostics</code>)</div>
+          <p>Designed for multi-day unattended QA without polluting live player records: <code>SandboxDatabaseHarness</code> atomically clones <code>data/database.db</code> into <code>diagnostics/sandbox_database.db</code> via SQLite <code>VACUUM INTO</code> and runs concurrent async/sync transactions strictly against that copy (flushing <code>dbExecutor</code> + enforcing monotonic <code>updated_at</code> guards on Keystone upserts). <code>GuiAndTimingCrawler</code> paces checks smoothly in sub-millisecond tick slices across <code>SandboxFakePlayer</code> proxies (registered in <code>SandboxContext</code> to bypass live SQLite and <code>data/players/*.yml</code> persistence) across every player/admin GUI to test <code>InventoryDragEvent</code>, shift/hotkey/offhand slot locks, unresponsive buttons (<code>GUI_DEAD_BUTTON</code>), rapid double-click/detach races, <code>TooltipRenderer</code> roundtrips, and tab-complete edge cases. The JUL <code>LogRadar</code> and 5-minute <code>Watchdog</code> capture uncaught exceptions and chunk visual congestion into deduplicated <code>plugins/DCEssentials/diagnostics/crawler_report.md</code> and <code>crawler_report.yml</code>.</p>
+        </div>
         <h2>Staff &amp; Debug Commands</h2>
         <div class="table-wrap">
           <table>

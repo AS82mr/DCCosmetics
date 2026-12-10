@@ -40,13 +40,15 @@ public class NpcEngineSelectorGUI implements Listener {
     private static class ViewState {
         final String targetType; // "CHAR" or "DECO"
         final String targetId;
+        final String anchorId;   // optional specific Phoenix anchorId
         String viewMode;         // "MODELS" or "ANIMS"
         String category;
         int page;
 
-        ViewState(String targetType, String targetId, String viewMode, String category, int page) {
+        ViewState(String targetType, String targetId, String anchorId, String viewMode, String category, int page) {
             this.targetType = targetType;
             this.targetId = targetId;
+            this.anchorId = anchorId;
             this.viewMode = viewMode;
             this.category = category;
             this.page = page;
@@ -77,14 +79,18 @@ public class NpcEngineSelectorGUI implements Listener {
     public void setZoneManager(NpcZoneManager zoneManager) { this.zoneManager = zoneManager; }
 
     public void open(Player player, String charId) {
-        openTarget(player, "CHAR", charId, "MODELS", null, 0);
+        openTarget(player, "CHAR", charId, null, "MODELS", null, 0);
+    }
+
+    public void openForAnchor(Player player, String charId, String anchorId) {
+        openTarget(player, "CHAR", charId, anchorId, "MODELS", null, 0);
     }
 
     public void openDeco(Player player, String decoId) {
-        openTarget(player, "DECO", decoId, "MODELS", null, 0);
+        openTarget(player, "DECO", decoId, null, "MODELS", null, 0);
     }
 
-    private void openTarget(Player player, String targetType, String targetId, String viewMode, String category, int page) {
+    private void openTarget(Player player, String targetType, String targetId, String anchorId, String viewMode, String category, int page) {
         NpcBehaviorProfile profile = resolveProfile(targetType, targetId);
         if (profile == null) {
             DCMessage.sendError(player, "Target NPC not found: " + targetId);
@@ -100,7 +106,7 @@ public class NpcEngineSelectorGUI implements Listener {
             category = (current != null) ? current.category : "BLACKSMITHS";
         }
 
-        ViewState state = new ViewState(targetType, targetId.toLowerCase(), viewMode, category, Math.max(0, page));
+        ViewState state = new ViewState(targetType, targetId.toLowerCase(), anchorId, viewMode, category, Math.max(0, page));
 
         String titleName = resolveDisplayTitle(targetType, targetId);
         Inventory inv = Bukkit.createInventory(null, 54,
@@ -342,31 +348,31 @@ public class NpcEngineSelectorGUI implements Listener {
         if (slot == 0) {
             profile.setEngineType(NpcBehaviorProfile.ENGINE_CITIZENS);
             persistAndRefresh(state, profile);
-            DCMessage.sendGeneral(player, "Switched NPC engine to Citizens Humanoid.");
-            openTarget(player, state.targetType, state.targetId, "MODELS", state.category, state.page);
+            DCMessage.sendGeneral(player, "Switched NPC engine to Citizens/Player Humanoid.");
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "MODELS", state.category, state.page);
             return;
         }
         if (slot >= 1 && slot <= 6) {
             String[] cats = {"BLACKSMITHS", "MARKET", "TOWNSFOLKS", "GUARDS_BATTLE", "WORKERS", "BAKED_CUSTOM"};
-            openTarget(player, state.targetType, state.targetId, "MODELS", cats[slot - 1], 0);
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "MODELS", cats[slot - 1], 0);
             return;
         }
         if (slot == 8) {
-            openTarget(player, state.targetType, state.targetId, "ANIMS", state.category, 0);
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "ANIMS", state.category, 0);
             return;
         }
         if (slot == 48 && state.page > 0) {
-            openTarget(player, state.targetType, state.targetId, "MODELS", state.category, state.page - 1);
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "MODELS", state.category, state.page - 1);
             return;
         }
         if (slot == 50) {
-            openTarget(player, state.targetType, state.targetId, "MODELS", state.category, state.page + 1);
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "MODELS", state.category, state.page + 1);
             return;
         }
         if (slot == 49 && sceneCatalog != null) {
             sceneCatalog.reload();
             DCMessage.sendInfo(player, "Rescanned Scenes blueprints: " + sceneCatalog.getAllModels().size() + " loaded.");
-            openTarget(player, state.targetType, state.targetId, "MODELS", state.category, 0);
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "MODELS", state.category, 0);
             return;
         }
 
@@ -390,23 +396,23 @@ public class NpcEngineSelectorGUI implements Listener {
             persistAndRefresh(state, profile);
             DCMessage.sendGeneral(player, "Equipped 3D model §f" + chosen.modelId + " §7(anim mode: §e" + profile.getAnimationMode() + "§7).");
             if (rightClick) {
-                openTarget(player, state.targetType, state.targetId, "ANIMS", state.category, 0);
+                openTarget(player, state.targetType, state.targetId, state.anchorId, "ANIMS", state.category, 0);
             } else {
-                openTarget(player, state.targetType, state.targetId, "MODELS", state.category, state.page);
+                openTarget(player, state.targetType, state.targetId, state.anchorId, "MODELS", state.category, state.page);
             }
         }
     }
 
     private void handleAnimsClick(Player player, ViewState state, NpcBehaviorProfile profile, int slot, boolean rightClick) {
         if (slot == 8) {
-            openTarget(player, state.targetType, state.targetId, "MODELS", state.category, 0);
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "MODELS", state.category, 0);
             return;
         }
         if (slot == 0) {
             profile.setAnimationMode(NpcBehaviorProfile.ANIM_DEFAULT);
             persistAndRefresh(state, profile);
             DCMessage.sendGeneral(player, "Animation Mode set to DEFAULT.");
-            openTarget(player, state.targetType, state.targetId, "ANIMS", state.category, state.page);
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "ANIMS", state.category, state.page);
             return;
         }
         if (slot == 1) {
@@ -421,7 +427,7 @@ public class NpcEngineSelectorGUI implements Listener {
                 persistAndRefresh(state, profile);
                 DCMessage.sendGeneral(player, "Enabled Smart Ambient Mode.");
             }
-            openTarget(player, state.targetType, state.targetId, "ANIMS", state.category, state.page);
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "ANIMS", state.category, state.page);
             return;
         }
         if (slot == 2) {
@@ -431,7 +437,7 @@ public class NpcEngineSelectorGUI implements Listener {
                 profile.setPatrolRestSeconds(next);
                 persistAndRefresh(state, profile);
                 DCMessage.sendInfo(player, "Patrol rest cooldown set to " + next + "s.");
-                openTarget(player, state.targetType, state.targetId, "ANIMS", state.category, state.page);
+                openTarget(player, state.targetType, state.targetId, state.anchorId, "ANIMS", state.category, state.page);
             } else if (profile.getPatrolWaypoints().size() < 2) {
                 if (behaviorController != null) {
                     behaviorController.startRecording(player, state.targetType, state.targetId, resolveAnchor(state));
@@ -440,7 +446,7 @@ public class NpcEngineSelectorGUI implements Listener {
                 profile.setAnimationMode(NpcBehaviorProfile.ANIM_SMART_PATROL);
                 persistAndRefresh(state, profile);
                 DCMessage.sendGeneral(player, "Enabled Smart Mode + Custom Patrol Path (" + profile.getPatrolWaypoints().size() + " pts).");
-                openTarget(player, state.targetType, state.targetId, "ANIMS", state.category, state.page);
+                openTarget(player, state.targetType, state.targetId, state.anchorId, "ANIMS", state.category, state.page);
             }
             return;
         }
@@ -457,15 +463,15 @@ public class NpcEngineSelectorGUI implements Listener {
             }
             persistAndRefresh(state, profile);
             DCMessage.sendWarning(player, "Cleared patrol waypoints.");
-            openTarget(player, state.targetType, state.targetId, "ANIMS", state.category, state.page);
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "ANIMS", state.category, state.page);
             return;
         }
         if (slot == 48 && state.page > 0) {
-            openTarget(player, state.targetType, state.targetId, "ANIMS", state.category, state.page - 1);
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "ANIMS", state.category, state.page - 1);
             return;
         }
         if (slot == 50) {
-            openTarget(player, state.targetType, state.targetId, "ANIMS", state.category, state.page + 1);
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "ANIMS", state.category, state.page + 1);
             return;
         }
 
@@ -480,8 +486,17 @@ public class NpcEngineSelectorGUI implements Listener {
             profile.setFixedAnimation(anim);
             persistAndRefresh(state, profile);
             DCMessage.sendGeneral(player, "Locked fixed animation: §f" + anim);
-            openTarget(player, state.targetType, state.targetId, "ANIMS", state.category, state.page);
+            openTarget(player, state.targetType, state.targetId, state.anchorId, "ANIMS", state.category, state.page);
         }
+    }
+
+    private NpcCharacter findCharacter(String id) {
+        var arcReg = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getStoryArcRegistry() : null;
+        if (arcReg != null) {
+            NpcCharacter c = arcReg.getCharacter(id);
+            if (c != null) return c;
+        }
+        return registry.getCharacter(id);
     }
 
     private void persistAndRefresh(ViewState state, NpcBehaviorProfile profile) {
@@ -489,23 +504,35 @@ public class NpcEngineSelectorGUI implements Listener {
             DecorationNpc deco = decorationManager.getDecoration(state.targetId);
             if (deco != null) {
                 decorationManager.save();
-                for (NPC npc : decorationManager.findInstances(deco.getId())) {
-                    if (npc.isSpawned() && npc.getEntity() != null) {
-                        decorationManager.applyDecorationVisuals(npc, deco, npc.getEntity().getWorld().getName());
-                    }
-                }
+                decorationManager.syncDecorationInstances(deco);
             }
             if (behaviorController != null) behaviorController.resetStatesForTag(state.targetId, true);
         } else {
-            NpcCharacter c = registry.getCharacter(state.targetId);
+            NpcCharacter c = findCharacter(state.targetId);
             if (c != null) {
                 c.setEngineType(profile.getEngineType());
                 c.setModelId(profile.getModelId());
-                registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-                if (zoneManager != null && canonManager != null) {
-                    for (NPC npc : zoneManager.findAllCitizensNpc(c.getId())) {
-                        if (npc.isSpawned()) {
-                            canonManager.applyEngineMode(npc, c);
+                if (registry.getCharacter(state.targetId) != null) {
+                    registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
+                }
+                var arcReg = DCCosmetics.getInstance().getStoryArcRegistry();
+                var mig = DCCosmetics.getInstance().getCitizensMigrationService();
+                if (arcReg != null && mig != null) {
+                    arcReg.saveCharacterMeta(c);
+                    for (var spec : arcReg.getAnchorsForCharacter(c.getId())) {
+                        if (state.anchorId != null && !spec.getAnchorId().equalsIgnoreCase(state.anchorId)) {
+                            continue;
+                        }
+                        spec.setEngineMode(dc.dcessentials.modules.npc.model.NpcEngineMode.parse(profile.getEngineType()));
+                        spec.setModelId(profile.getBakedModelId() != null ? profile.getBakedModelId() : profile.getModelId());
+                        spec.setIdleAnimation(profile.getFixedAnimation());
+                        arcReg.saveAnchorLocation(spec);
+                        mig.spawnAnchorAllDimensions(spec);
+                    }
+                    var backend = DCCosmetics.getInstance().getPhoenixNpcBackend();
+                    if (backend != null) {
+                        for (Player online : Bukkit.getOnlinePlayers()) {
+                            backend.syncPlayerView(online);
                         }
                     }
                 }
@@ -519,7 +546,7 @@ public class NpcEngineSelectorGUI implements Listener {
             DecorationNpc deco = decorationManager.getDecoration(targetId);
             return deco != null ? deco.getProfile() : null;
         }
-        NpcCharacter c = registry.getCharacter(targetId);
+        NpcCharacter c = findCharacter(targetId);
         return c != null ? c.getBehaviorProfile() : null;
     }
 
@@ -528,7 +555,7 @@ public class NpcEngineSelectorGUI implements Listener {
             DecorationNpc d = decorationManager.getDecoration(targetId);
             return d != null ? d.getId() : targetId;
         }
-        NpcCharacter c = registry.getCharacter(targetId);
+        NpcCharacter c = findCharacter(targetId);
         return c != null ? c.getShortName() : targetId;
     }
 
@@ -537,6 +564,11 @@ public class NpcEngineSelectorGUI implements Listener {
             DecorationNpc d = decorationManager.getDecoration(state.targetId);
             return d != null ? d.getAnchorLocation() : null;
         }
+        var arcReg = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getStoryArcRegistry() : null;
+        if (arcReg != null && state.anchorId != null) {
+            var spec = arcReg.getAnchor(state.anchorId);
+            if (spec != null && spec.toLocation() != null) return spec.toLocation();
+        }
         return canonManager != null ? canonManager.getLiveLocation(state.targetId) : null;
     }
 
@@ -544,7 +576,7 @@ public class NpcEngineSelectorGUI implements Listener {
         if ("DECO".equals(state.targetType) && decorationEditorGUI != null) {
             decorationEditorGUI.open(player, state.targetId);
         } else if (npcEditorGUI != null) {
-            npcEditorGUI.open(player, state.targetId);
+            npcEditorGUI.open(player, state.targetId, state.anchorId);
         } else {
             player.closeInventory();
         }

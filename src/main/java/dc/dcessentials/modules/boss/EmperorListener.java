@@ -187,6 +187,7 @@ public class EmperorListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerQuit(PlayerQuitEvent event) {
+        dc.dcessentials.core.placeholders.MetricDeltaTracker.clearPlayer(event.getPlayer().getUniqueId());
         if (plugin.getEventManager() != null) {
             plugin.getEventManager().clearPersonalEvent(event.getPlayer().getUniqueId(), null);
         }

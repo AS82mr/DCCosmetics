@@ -13,6 +13,7 @@ public class DCEItem {
     private ItemRarity rarity;
     private ItemCategory category;
     private final Map<ItemStat, Double> stats = new EnumMap<>(ItemStat.class);
+    private final Map<String, Double> vanillaAttributes = new LinkedHashMap<>();
     private final Set<ScrollType> allowedSockets = new HashSet<>();
     private final Map<ScrollType, Integer> socketCapacity = new EnumMap<>(ScrollType.class);
     private String equipmentSlot;
@@ -22,11 +23,13 @@ public class DCEItem {
     private final List<String> customLore = new ArrayList<>();
     private int stars;
     private String executableItemId;
+    private String mythicItemId;
     private String headTexture;
     private org.bukkit.inventory.ItemStack template;
     private final List<ItemPerk> perks = new ArrayList<>();
     private String setId;
     private ItemSetBonus setBonus;
+    private boolean purityEnabled;
 
     public DCEItem(String id, int version, Material material, String displayName, ItemRarity rarity, ItemCategory category) {
         this.id = id;
@@ -117,6 +120,11 @@ public class DCEItem {
     public String getExecutableItemId() { return executableItemId; }
     public void setExecutableItemId(String executableItemId) { this.executableItemId = executableItemId; }
 
+    public String getMythicItemId() { return mythicItemId; }
+    public void setMythicItemId(String mythicItemId) {
+        this.mythicItemId = (mythicItemId != null && !mythicItemId.isBlank()) ? mythicItemId.trim() : null;
+    }
+
     public String getHeadTexture() { return headTexture; }
     public void setHeadTexture(String headTexture) { this.headTexture = headTexture; }
 
@@ -139,4 +147,18 @@ public class DCEItem {
 
     public ItemSetBonus getSetBonus() { return setBonus; }
     public void setSetBonus(ItemSetBonus setBonus) { this.setBonus = setBonus; }
+
+    public boolean isPurityEnabled() { return purityEnabled; }
+    public void setPurityEnabled(boolean purityEnabled) { this.purityEnabled = purityEnabled; }
+
+    public Map<String, Double> getVanillaAttributes() { return vanillaAttributes; }
+    public void setVanillaAttribute(String key, double value) {
+        if (key == null || key.isBlank()) return;
+        String norm = key.trim().toLowerCase(Locale.ROOT);
+        if (value == 0.0) {
+            vanillaAttributes.remove(norm);
+        } else {
+            vanillaAttributes.put(norm, value);
+        }
+    }
 }

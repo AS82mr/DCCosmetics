@@ -435,6 +435,70 @@ public class SkinProcessor {
         }
     }
 
+    /**
+     * Resolves signed Mojang texture {value, signature} from {@code npcs/<skinId>/skin_data.yml}
+     * for direct PhoenixNPCs skin assignment without network Mojang lookups.
+     */
+    public String[] getSignedSkin(String skinId, String worldName) {
+        if (skinId == null || skinId.isBlank()) return null;
+        String cleanId = skinId.toLowerCase();
+        org.bukkit.configuration.file.YamlConfiguration cfg = getCachedSkinConfig(cleanId);
+        String worldLower = (worldName != null) ? worldName.toLowerCase() : "";
+        boolean isBw = worldLower.contains("bw") || worldLower.contains("void") || worldLower.contains("drain");
+        boolean isSnow = worldLower.contains("snow") || worldLower.contains("cryo");
+
+        String section = "prime";
+        if (isBw && cfg.contains("bw.value") && cfg.contains("bw.signature")) {
+            section = "bw";
+        } else if (isSnow && cfg.contains("snow.value") && cfg.contains("snow.signature")) {
+            section = "snow";
+        }
+        if (cfg.contains(section + ".value") && cfg.contains(section + ".signature")) {
+            String value = cfg.getString(section + ".value");
+            String signature = cfg.getString(section + ".signature");
+            if (value != null && !value.isEmpty() && signature != null && !signature.isEmpty()) {
+                return new String[]{value, signature};
+            }
+        }
+        if (cfg.contains("prime.value") && cfg.contains("prime.signature")) {
+            String value = cfg.getString("prime.value");
+            String signature = cfg.getString("prime.signature");
+            if (value != null && !value.isEmpty() && signature != null && !signature.isEmpty()) {
+                return new String[]{value, signature};
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Saves migrated signed skin textures into {@code npcs/<skinId>/skin_data.yml}
+     * only if no local signed prime skin already exists.
+     */
+    public boolean importSignedSkinIfMissing(String skinId, String value, String signature) {
+        if (skinId == null || value == null || signature == null
+                || value.isBlank() || signature.isBlank()) {
+            return false;
+        }
+        String cleanId = skinId.toLowerCase();
+        File skinDataFile = new File(getNpcDirectory(cleanId), "skin_data.yml");
+        org.bukkit.configuration.file.YamlConfiguration cfg = skinDataFile.exists()
+                ? org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(skinDataFile)
+                : new org.bukkit.configuration.file.YamlConfiguration();
+        if (cfg.contains("prime.value") && cfg.contains("prime.signature")) {
+            return false;
+        }
+        cfg.set("prime.value", value);
+        cfg.set("prime.signature", signature);
+        if (!cfg.contains("revision")) cfg.set("revision", 1);
+        try {
+            cfg.save(skinDataFile);
+            skinCache.put(cleanId, cfg);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     public void copySkinToWalker(NPC sourceNpc, NPC walkerNpc, String worldName, String charId) {
         if (walkerNpc == null) return;
         SkinTrait dstSkin = walkerNpc.getOrAddTrait(SkinTrait.class);

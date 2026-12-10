@@ -7,15 +7,13 @@ import dc.dcessentials.modules.npc.MemoryShardService;
 import dc.dcessentials.modules.npc.NpcCanonManager;
 import dc.dcessentials.modules.npc.NpcDialogueEngine;
 import dc.dcessentials.modules.npc.NpcRegistry;
-import dc.dcessentials.modules.npc.NpcSetupWand;
 import dc.dcessentials.modules.npc.NpcZoneManager;
+import dc.dcessentials.modules.npc.StoryArcRegistry;
 import dc.dcessentials.modules.npc.gui.NpcTrackerGUI;
+import dc.dcessentials.modules.npc.model.NpcAnchorSpec;
 import dc.dcessentials.modules.npc.model.NpcCharacter;
-import dc.dcessentials.modules.npc.model.NpcStage;
 import dc.dcessentials.modules.npc.model.NpcZone;
-import dc.dcessentials.modules.npc.model.StageActionType;
 import dc.dcessentials.modules.npc.scene.SceneManager;
-import dc.dcessentials.modules.npc.util.DragoncoteColor;
 import net.citizensnpcs.api.CitizensAPI;
 import net.citizensnpcs.api.npc.NPC;
 import org.bukkit.Bukkit;
@@ -24,7 +22,6 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
-import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 
 import java.util.*;
@@ -40,7 +37,6 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
     private final NpcZoneManager zoneManager;
     private final NpcCanonManager canonManager;
     private final NpcDialogueEngine dialogueEngine;
-    private final NpcSetupWand wand;
     private final NpcTrackerGUI trackerGUI;
     private final SceneManager sceneManager;
     private final dc.dcessentials.modules.npc.gui.NpcEditorGUI npcEditorGUI;
@@ -49,13 +45,12 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
 
     public DCNpcCommand(NpcRegistry registry, NpcZoneManager zoneManager,
                         NpcCanonManager canonManager, NpcDialogueEngine dialogueEngine,
-                        NpcSetupWand wand, NpcTrackerGUI trackerGUI, SceneManager sceneManager,
+                        NpcTrackerGUI trackerGUI, SceneManager sceneManager,
                         dc.dcessentials.modules.npc.gui.NpcEditorGUI npcEditorGUI) {
         this.registry = registry;
         this.zoneManager = zoneManager;
         this.canonManager = canonManager;
         this.dialogueEngine = dialogueEngine;
-        this.wand = wand;
         this.trackerGUI = trackerGUI;
         this.sceneManager = sceneManager;
         this.npcEditorGUI = npcEditorGUI;
@@ -77,10 +72,15 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0) {
-            if (sender instanceof Player) {
-                trackerGUI.open((Player) sender);
+            if (sender instanceof Player pMain) {
+                var studio = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getNpcPlacementStudioGUI() : null;
+                if (studio != null) {
+                    studio.open(pMain);
+                } else if (warpMenuGUI != null) {
+                    warpMenuGUI.open(pMain);
+                }
             } else {
-                DCMessage.sendHelp(sender, "Commands: &#FFFFFFsetup, canon, purge, fixnames, scene, tp, loc, wand, track, warp, spawn, remove, talk, claim, stage, reset, skin, reload");
+                DCMessage.sendHelp(sender, "Commands: &#FFFFFFsetup, migrate, clean, status, scene, deco, path, tp, loc, track, warp, talk, claim, stage, reset, skin, memory, puzzle, reload");
             }
             return true;
         }
@@ -92,26 +92,27 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                 sender.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
                 DCMessage.sendGeneral(sender, "Dragoncote Multiverse NPC System");
                 sender.sendMessage(ColorUtil.colorize("  &#FBBF24Player Commands:"));
-                sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc talk <id> &7- Interact with character dialogue"));
-                sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc claim <id> [stage] &7- Collect completed mission bounty"));
-                sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc track [next|<id>] &7- Set HUD waypoint to objective"));
+                sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc talk <id> &7- Interact with NPC dialogue"));
+                sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc claim <id> &7- Claim completed mission rewards"));
+                sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc track [next|<id>] &7- Lock HUD waypoint to objective"));
                 sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc waypoint clear &7- Clear active HUD waypoint"));
                 sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc warp <district> &7- Fast travel via transit network"));
-                sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc timeline &7- View storyline quest progression"));
-                sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc gui &7- Open Sector & District Explorer"));
+                sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc timeline &7- View storyline campaign timeline"));
+                sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc puzzle [status|skip] &7- Check Corvus Memory Shards"));
                 if (hasAdminPerm(sender)) {
                     sender.sendMessage(ColorUtil.colorize("  &#FBBF24Admin Commands:"));
-                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc list [world] &7- Show all actual live spawned NPCs"));
-                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc wand [step|undo|skip|audit] &7- Equip sequential setup wand"));
-                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc editor <id> &7- Open full 54-slot visual Dossier Editor"));
-                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc canon [live|test] &7- Deploy entire canonical NPC batch"));
-                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc refresh &7- Refresh world skins, overhead badges, and 3D rigs"));
-                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc skin <id> [local|url] &7- Reload character skin texture"));
-                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc purge [all|live|test|cliff|scenes] &7- Cleanly wipe NPCs"));
-                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc reset <player> &7- Reset player progression to Chapter 1"));
-                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc setaction <id> <stage> <type> [target] [count] [radius] &7- Bind world task"));
-                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc memory <list|give|grant|play> &7- Manage Corvus Memory Shards"));
-                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc reload &7- Reload all configs, zones, and stages"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc setup [district] &7- Open District Placement Studio (or /dcnpc)"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc edit <id> &7- Open Full Character, Anchor, Model & Stage Editor"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc migrate [preview|execute] &7- Migrate Citizens storyline NPCs"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc clean &7- Sweep legacy storyline/deco Citizens & orphans"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc list [world] &7- Audit placed anchors across worlds"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc tp <id> &7| &#FFFFFF/dcnpc loc <id> &7- Jump to or place anchor"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc refresh &7- Resync anchors, skins, holograms & views"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc skin <id> [local|url] &7- Reload character skin & rig"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc reset <player> &7- Reset player story progress to Act I"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc deco|scene|path|venue &7- Manage decorations, scenes & venues"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc memory|puzzle &7- Grant shards or trigger Memory Rifts"));
+                    sender.sendMessage(ColorUtil.colorize("  &8• &#FFFFFF/dcnpc reload &7- Reload configs, anchors, arcs & caches"));
                 }
                 sender.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
                 return true;
@@ -122,88 +123,130 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     DCMessage.sendError(sender, "You do not have permission to execute this command.");
                     return true;
                 }
-                if (CitizensAPI.getPlugin() == null) {
-                    DCMessage.sendError(sender, "Citizens plugin is not active.");
+                String filterWorld = (args.length > 1) ? args[1].toLowerCase(Locale.ROOT) : null;
+                StoryArcRegistry arcRegStatus = DCCosmetics.getInstance().getStoryArcRegistry();
+                var phoenixStatus = DCCosmetics.getInstance().getPhoenixNpcBackend();
+                sender.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
+                DCMessage.sendGeneral(sender, "Storyline & District Anchor Audit" + (filterWorld != null ? " &8(World: &#FFFFFF" + filterWorld + "&8)" : ""));
+                if (arcRegStatus == null || phoenixStatus == null) {
+                    DCMessage.sendWarning(sender, "Story Arc Registry or NPC backend is not initialized.");
+                    sender.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
                     return true;
                 }
-                String filterWorld = (args.length > 1) ? args[1].toLowerCase() : null;
-                sender.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
-                DCMessage.sendGeneral(sender, "Live Citizens NPC Audit" + (filterWorld != null ? " &8(World: &#FFFFFF" + filterWorld + "&8)" : ""));
-                sender.sendMessage(ColorUtil.colorize("  &7Auditing active spawned entities across multiverse dimensions:"));
-
-                Map<String, List<NPC>> byWorld = new LinkedHashMap<>();
-                Set<String> liveCharIds = new HashSet<>();
-                int liveCount = 0;
-
-                for (NPC npc : CitizensAPI.getNPCRegistry()) {
-                    if (!npc.isSpawned() || npc.getEntity() == null) continue;
-                    String wName = npc.getEntity().getWorld().getName();
-                    if (filterWorld != null && !wName.toLowerCase().contains(filterWorld)) continue;
-
-                    byWorld.computeIfAbsent(wName, k -> new ArrayList<>()).add(npc);
-                    String cId = canonManager.resolveCanonId(npc);
-                    if (cId != null) {
-                        liveCharIds.add(cId.toLowerCase());
+                Map<String, List<NpcAnchorSpec>> anchorsByWorld = new LinkedHashMap<>();
+                Set<String> placedChars = new HashSet<>();
+                for (NpcAnchorSpec spec : arcRegStatus.getAllAnchors()) {
+                    String wName = spec.getWorldName() != null ? spec.getWorldName() : "unknown";
+                    if (filterWorld != null && !wName.toLowerCase(Locale.ROOT).contains(filterWorld)) continue;
+                    if (phoenixStatus.hasAnchor(spec.getAnchorId())) {
+                        anchorsByWorld.computeIfAbsent(wName, k -> new ArrayList<>()).add(spec);
+                        placedChars.add(spec.getCharacterId().toLowerCase(Locale.ROOT));
                     }
-                    liveCount++;
                 }
-
-                if (byWorld.isEmpty()) {
-                    DCMessage.sendWarning(sender, "No live spawned NPCs found in target world(s).");
+                int liveAnchors = 0;
+                for (Map.Entry<String, List<NpcAnchorSpec>> entry : anchorsByWorld.entrySet()) {
+                    List<NpcAnchorSpec> list = entry.getValue();
+                    liveAnchors += list.size();
+                    sender.sendMessage(ColorUtil.colorize("  &#0CBF93▶ World: &#FFFFFF" + entry.getKey() + " &7(&#0CBF93" + list.size() + " Anchors&7)"));
+                    for (NpcAnchorSpec a : list) {
+                        NpcCharacter ch = arcRegStatus.getCharacter(a.getCharacterId());
+                        String charName = ch != null ? ch.getShortName() : a.getCharacterId();
+                        String modeTag = a.getEngineMode().isModelEngine()
+                                ? "&#F59E0BMEG(" + a.getModelId() + ")"
+                                : "&#38BDF8Player";
+                        sender.sendMessage(ColorUtil.colorize("    &8• &#FFFFFF" + a.getAnchorId() + " &8(" + charName + ") &7at &#FFFFFF("
+                                + (int) a.getX() + ", " + (int) a.getY() + ", " + (int) a.getZ() + ") &7[" + modeTag + "&7]"));
+                    }
+                }
+                List<String> unplaced = new ArrayList<>();
+                for (NpcCharacter c : arcRegStatus.getAllCharacters()) {
+                    boolean anyPlaced = false;
+                    for (NpcAnchorSpec a : arcRegStatus.getAnchorsForCharacter(c.getId())) {
+                        if (phoenixStatus.hasAnchor(a.getAnchorId())) { anyPlaced = true; break; }
+                    }
+                    if (!anyPlaced && !placedChars.contains(c.getId().toLowerCase(Locale.ROOT))) {
+                        unplaced.add(c.getId());
+                    }
+                }
+                sender.sendMessage(ColorUtil.colorize("  &7Active Anchors: &#0CBF93" + liveAnchors + " &7| Worlds: &#38BDF8" + anchorsByWorld.size()));
+                if (!unplaced.isEmpty()) {
+                    DCMessage.sendWarning(sender, "Unplaced Characters (" + unplaced.size() + "): &#FFFFFF" + String.join(", ", unplaced));
                 } else {
-                    for (Map.Entry<String, List<NPC>> entry : byWorld.entrySet()) {
-                        String wName = entry.getKey();
-                        List<NPC> list = entry.getValue();
-                        sender.sendMessage(ColorUtil.colorize("  &#0CBF93▶ Dimension: &#FFFFFF" + wName + " &7(&a" + list.size() + " Live NPCs&7)"));
-                        for (NPC npc : list) {
-                            String cId = canonManager.resolveCanonId(npc);
-                            NpcCharacter c = (cId != null) ? registry.getCharacter(cId) : null;
-                            String charDisplay = (c != null) ? c.getShortName() : npc.getName();
-                            String engine = (c != null && c.getEngineType().equalsIgnoreCase("MODEL_ENGINE")) ?
-                                    "&#F59E0BMEG (" + c.getModelId() + ")" : "&#0CBF93Citizens";
-                            Location loc = npc.getEntity().getLocation();
-                            sender.sendMessage(ColorUtil.colorize(
-                                    "    &8• &#FFFFFF#" + npc.getId() + " " + charDisplay + " &7ID: &#FFFFFF" + (cId != null ? cId : "custom") +
-                                    " &7at &#FFFFFF(" + loc.getBlockX() + ", " + loc.getBlockY() + ", " + loc.getBlockZ() + ") &7Engine: " + engine + " &#0CBF93(Live)"
-                            ));
-                        }
-                    }
-                }
-
-                // Check for unspawned characters
-                List<String> unspawned = new ArrayList<>();
-                for (NpcCharacter c : registry.getAllCharacters()) {
-                    if (!liveCharIds.contains(c.getId())) {
-                        unspawned.add(c.getId());
-                    }
-                }
-
-                sender.sendMessage(ColorUtil.colorize("  &7Total Live Spawned: &#0CBF93" + liveCount + " NPCs &7| Active Worlds: &#38BDF8" + byWorld.keySet().size()));
-                if (!unspawned.isEmpty()) {
-                    DCMessage.sendWarning(sender, "Not Spawned In Any World (" + unspawned.size() + "): &#FFFFFF" + String.join(", ", unspawned));
-                } else {
-                    DCMessage.sendGeneral(sender, "All " + registry.getAllCharacters().size() + " canonical characters have active live instances.");
+                    DCMessage.sendGeneral(sender, "All " + arcRegStatus.getAllCharacters().size() + " canonical characters have active placed anchors.");
                 }
                 sender.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
                 return true;
 
             // ==============================================================
-            // CANON DEPLOYMENT & BATCH MANAGEMENT
+            // PLACEMENT STUDIO, MIGRATION & INTERACTION ROUTING
             // ==============================================================
             case "setup":
-            case "canon":
-            case "replace":
-            case "respawn":
-            case "respawnall":
+            case "studio":
                 if (!hasAdminPerm(sender)) {
                     DCMessage.sendError(sender, "You do not have permission to execute this command.");
                     return true;
                 }
-                if (args.length > 1 && args[1].equalsIgnoreCase("test")) {
-                    canonManager.respawnAllTest(sender);
-                } else {
-                    canonManager.respawnAllLive(sender);
+                if (!(sender instanceof Player pStudio)) {
+                    DCMessage.sendError(sender, "Only in-game admins can open the NPC Placement Studio.");
+                    return true;
                 }
+                var studio = DCCosmetics.getInstance().getNpcPlacementStudioGUI();
+                if (studio == null) {
+                    DCMessage.sendError(sender, "NPC Placement Studio is not initialized.");
+                    return true;
+                }
+                if (args.length > 1) {
+                    dc.dcessentials.modules.npc.model.StoryDistrict d =
+                            dc.dcessentials.modules.npc.model.StoryDistrict.fromZoneOrId(args[1]);
+                    studio.open(pStudio, d, null, 0);
+                } else {
+                    studio.open(pStudio);
+                }
+                return true;
+
+            case "migrate":
+                if (!hasAdminPerm(sender)) {
+                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
+                    return true;
+                }
+                var mig = DCCosmetics.getInstance().getCitizensMigrationService();
+                if (mig == null) {
+                    DCMessage.sendError(sender, "Citizens Migration Service is unavailable.");
+                    return true;
+                }
+                boolean dryRun = args.length <= 1
+                        || (!args[1].equalsIgnoreCase("execute")
+                        && !args[1].equalsIgnoreCase("apply")
+                        && !args[1].equalsIgnoreCase("confirm"));
+                mig.runMigration(sender, dryRun);
+                return true;
+
+            case "choose":
+                if (!(sender instanceof Player pChoice)) return true;
+                if (args.length < 3) return true;
+                if (DCCosmetics.getInstance().getStoryDialogueRouter() != null) {
+                    DCCosmetics.getInstance().getStoryDialogueRouter().handleChoice(pChoice, args[1], args[2]);
+                }
+                return true;
+
+            case "continue":
+                if (!(sender instanceof Player pCont)) return true;
+                if (args.length < 2) return true;
+                if (DCCosmetics.getInstance().getStoryDialogueRouter() != null) {
+                    DCCosmetics.getInstance().getStoryDialogueRouter().handleContinue(pCont, args[1]);
+                }
+                return true;
+
+            case "clean":
+                if (!hasAdminPerm(sender)) {
+                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
+                    return true;
+                }
+                if (DCCosmetics.getInstance().getCitizensMigrationService() == null) {
+                    DCMessage.sendError(sender, "Migration & cleanup service is unavailable.");
+                    return true;
+                }
+                DCCosmetics.getInstance().getCitizensMigrationService().runLegacyCleanup(sender);
                 return true;
 
             case "purge":
@@ -220,24 +263,34 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     }
                 } else if (purgeMode.equals("cliff")) {
                     canonManager.purgeCliffAndMisplacedNpcs(sender);
-                } else if (purgeMode.equals("replace") || purgeMode.equals("respawn")) {
-                    canonManager.respawnAllLive(sender);
                 } else {
                     canonManager.purge(sender, purgeMode);
                 }
                 return true;
 
-            case "fixnames":
-            case "fix":
             case "refresh":
                 if (!hasAdminPerm(sender)) {
                     DCMessage.sendError(sender, "You do not have permission to execute this command.");
                     return true;
                 }
-                canonManager.fixNames(sender);
+                dc.dcessentials.modules.items.util.FontImageUtil.clearCache();
+                int syncedAnchors = 0;
+                StoryArcRegistry arcRegRef = DCCosmetics.getInstance().getStoryArcRegistry();
+                var migRef = DCCosmetics.getInstance().getCitizensMigrationService();
+                if (arcRegRef != null && migRef != null) {
+                    for (NpcAnchorSpec a : arcRegRef.getAllAnchors()) {
+                        if (migRef.spawnAnchorAllDimensions(a)) syncedAnchors++;
+                    }
+                }
                 if (DCCosmetics.getInstance().getDecorationManager() != null) {
                     DCCosmetics.getInstance().getDecorationManager().syncAllDecorations();
                 }
+                if (DCCosmetics.getInstance().getPhoenixNpcBackend() != null) {
+                    for (Player online : Bukkit.getOnlinePlayers()) {
+                        DCCosmetics.getInstance().getPhoenixNpcBackend().syncPlayerView(online);
+                    }
+                }
+                DCMessage.sendGeneral(sender, "Refreshed &#FFFFFF" + syncedAnchors + " &#0CBF93anchors, decorations & player views.");
                 return true;
 
             // ==============================================================
@@ -332,7 +385,7 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
             // ==============================================================
             case "tp":
             case "goto":
-                if (!(sender instanceof Player)) {
+                if (!(sender instanceof Player pTp)) {
                     DCMessage.sendError(sender, "Only players can teleport to NPCs.");
                     return true;
                 }
@@ -344,12 +397,25 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     DCMessage.sendHelp(sender, "Usage: &#FFFFFF/" + label + " tp <characterId>");
                     return true;
                 }
-                canonManager.teleportToNpc((Player) sender, args[1].toLowerCase());
+                String tpId = args[1].toLowerCase(Locale.ROOT);
+                StoryArcRegistry arcTp = DCCosmetics.getInstance().getStoryArcRegistry();
+                NpcCharacter tpChar = arcTp != null ? arcTp.getCharacter(tpId) : null;
+                NpcAnchorSpec tpPrimary = tpChar != null ? tpChar.getPrimaryAnchor() : null;
+                Location tpLoc = tpPrimary != null ? tpPrimary.toLocation() : null;
+                if (tpLoc == null && DCCosmetics.getInstance().getPhoenixNpcBackend() != null) {
+                    tpLoc = DCCosmetics.getInstance().getPhoenixNpcBackend().getAnchorLocation(tpId + "_default");
+                }
+                if (tpLoc != null && tpLoc.getWorld() != null) {
+                    pTp.teleport(tpLoc);
+                    DCMessage.sendWarp(pTp, "Teleported to &#FFFFFF" + (tpChar != null ? tpChar.getShortName() : tpId) + "&#BAE6FD.");
+                } else {
+                    canonManager.teleportToNpc(pTp, tpId);
+                }
                 return true;
 
             case "loc":
             case "setloc":
-                if (!(sender instanceof Player)) {
+                if (!(sender instanceof Player pLoc)) {
                     DCMessage.sendError(sender, "Only players can set NPC locations.");
                     return true;
                 }
@@ -361,90 +427,65 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     DCMessage.sendHelp(sender, "Usage: &#FFFFFF/" + label + " loc <characterId>");
                     return true;
                 }
-                Player pLoc = (Player) sender;
-                String locCharId = args[1].toLowerCase();
-                NpcCharacter targetChar = registry.getCharacter(locCharId);
+                String locCharId = args[1].toLowerCase(Locale.ROOT);
+                StoryArcRegistry arcLoc = DCCosmetics.getInstance().getStoryArcRegistry();
+                NpcCharacter targetChar = arcLoc != null ? arcLoc.getCharacter(locCharId) : null;
+                if (targetChar == null) targetChar = registry.getCharacter(locCharId);
                 if (targetChar == null) {
                     DCMessage.sendError(sender, "Unknown character ID: &#FFFFFF" + locCharId);
                     return true;
                 }
-                canonManager.setLiveLocation(locCharId, pLoc.getLocation());
-                List<NPC> instances = zoneManager.findAllCitizensNpc(locCharId);
-                for (NPC n : instances) {
-                    if (n.getNavigator() != null) {
-                        n.getNavigator().cancelNavigation();
-                    }
-                    if (n.isSpawned() && n.getEntity() != null && n.getEntity().getWorld().equals(pLoc.getWorld())) {
-                        n.teleport(pLoc.getLocation(), org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-                    }
+                Location here = pLoc.getLocation().clone();
+                String wName = here.getWorld() != null ? here.getWorld().getName() : "spawn_main";
+                String districtId = targetChar.getDistrict() != null ? targetChar.getDistrict().getId() : "sanctuary";
+                NpcAnchorSpec prevSpec = targetChar.getPrimaryAnchor();
+                String anchorId = prevSpec != null ? prevSpec.getAnchorId() : (targetChar.getId() + "_default");
+                NpcAnchorSpec newSpec = new NpcAnchorSpec(
+                        anchorId, targetChar.getId(), prevSpec != null ? prevSpec.getAnchorKey() : "default",
+                        districtId, wName, here.getX(), here.getY(), here.getZ(), here.getYaw(), here.getPitch()
+                );
+                if (prevSpec != null) {
+                    newSpec.setEngineMode(prevSpec.getEngineMode());
+                    newSpec.setModelId(prevSpec.getModelId());
+                    newSpec.setIdleAnimation(prevSpec.getIdleAnimation());
+                    newSpec.setInteractAnimation(prevSpec.getInteractAnimation());
+                    newSpec.setPose(prevSpec.getPose());
+                    newSpec.setScale(prevSpec.getScale());
+                    newSpec.setLookAtPlayer(prevSpec.isLookAtPlayer());
+                    newSpec.setVisibilityRule(prevSpec.getVisibilityRule());
                 }
-                if (targetChar.getSector() == 1) {
-                    canonManager.syncSector1Instances(targetChar);
+                newSpec.setReplicateSpawnDimensions(wName.toLowerCase(Locale.ROOT).contains("main") || wName.equalsIgnoreCase("spawn_main"));
+                newSpec.setSituationGuide(targetChar.getSituationNote());
+                if (arcLoc != null) {
+                    arcLoc.saveAnchorLocation(newSpec);
                 }
-                DCMessage.sendGeneral(sender, "Saved canonical coordinates for &#FFFFFF" + targetChar.getShortName() + " &#0CBF93at your current position and synced across dimensions.");
+                if (DCCosmetics.getInstance().getCitizensMigrationService() != null) {
+                    DCCosmetics.getInstance().getCitizensMigrationService().spawnAnchorAllDimensions(newSpec);
+                }
+                DCMessage.sendGeneral(sender, "Saved & synced anchor for &#FFFFFF" + targetChar.getShortName()
+                        + " &#0CBF93at your location (" + here.getBlockX() + ", " + here.getBlockY() + ", " + here.getBlockZ() + ").");
                 return true;
 
-            // ==============================================================
-            // SETUP WAND & DISTRICT WARPING
-            // ==============================================================
             case "editor":
             case "edit":
-                if (!(sender instanceof Player)) {
-                    DCMessage.sendError(sender, "Only players can open the editor.");
+                if (!(sender instanceof Player pEd)) {
+                    DCMessage.sendError(sender, "Only players can open the NPC editor.");
                     return true;
                 }
                 if (!hasAdminPerm(sender)) {
                     DCMessage.sendError(sender, "You do not have permission to execute this command.");
                     return true;
                 }
-                Player pEd = (Player) sender;
                 if (args.length > 1) {
-                    npcEditorGUI.open(pEd, args[1].toLowerCase());
+                    npcEditorGUI.open(pEd, args[1].toLowerCase(Locale.ROOT));
                 } else {
-                    wand.giveEditorWand(pEd);
-                }
-                return true;
-
-            case "wand":
-                if (!(sender instanceof Player)) {
-                    DCMessage.sendError(sender, "Only players can receive the setup wand.");
-                    return true;
-                }
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
-                }
-                Player pWand = (Player) sender;
-                if (args.length > 1) {
-                    String wArg = args[1].toLowerCase();
-                    if (wArg.equals("editor") || wArg.equals("edit")) {
-                        wand.giveEditorWand(pWand);
-                        return true;
-                    }
-                    if (wArg.equals("setup")) {
-                        wand.giveSetupWand(pWand, wand.getStep(pWand));
-                        return true;
-                    }
-                    if (wArg.equals("undo")) {
-                        wand.undo(pWand);
-                        return true;
-                    }
-                    if (wArg.equals("skip")) {
-                        wand.skipCompanion(pWand);
-                        return true;
-                    }
-                    if (wArg.equals("audit")) {
-                        wand.printSector1Audit(pWand);
-                        return true;
-                    }
-                    try {
-                        int stepNum = Integer.parseInt(args[1]);
-                        wand.setStep(pWand, stepNum);
-                    } catch (NumberFormatException e) {
-                        wand.setStepByCharacter(pWand, args[1]);
+                    var edStudio = DCCosmetics.getInstance().getNpcPlacementStudioGUI();
+                    if (edStudio != null) {
+                        edStudio.open(pEd);
+                    } else {
+                        npcEditorGUI.open(pEd, "corvus");
                     }
                 }
-                wand.giveWand(pWand);
                 return true;
 
             case "warp":
@@ -472,7 +513,16 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     return true;
                 }
                 Player pTrack = (Player) sender;
+                var router = DCCosmetics.getInstance().getStoryDialogueRouter();
+                if (args.length >= 2 && (args[1].equalsIgnoreCase("clear") || args[1].equalsIgnoreCase("off") || args[1].equalsIgnoreCase("none"))) {
+                    DCCosmetics.getInstance().getWaypointManager().clearWaypoint(pTrack);
+                    DCMessage.sendInfo(sender, "Cleared active HUD Waypoint.");
+                    return true;
+                }
                 if (args.length < 2 || args[1].equalsIgnoreCase("next")) {
+                    if (router != null && router.trackActiveObjective(pTrack)) {
+                        return true;
+                    }
                     int currentIdx = dialogueEngine.getPlayerTimelineIndex(pTrack);
                     List<String> timeline = registry.getTimelineOrder();
                     if (currentIdx > timeline.size()) {
@@ -484,9 +534,7 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     dialogueEngine.trackNpcWaypoint(pTrack, targetId);
                     return true;
                 }
-                if (args[1].equalsIgnoreCase("clear") || args[1].equalsIgnoreCase("off") || args[1].equalsIgnoreCase("none")) {
-                    DCCosmetics.getInstance().getWaypointManager().clearWaypoint(pTrack);
-                    DCMessage.sendInfo(sender, "Cleared active HUD Waypoint.");
+                if (router != null && router.trackTarget(pTrack, args[1].toLowerCase())) {
                     return true;
                 }
                 dialogueEngine.trackNpcWaypoint(pTrack, args[1].toLowerCase());
@@ -496,7 +544,7 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
             // INTERACTION & PROGRESSION
             // ==============================================================
             case "talk":
-                if (!(sender instanceof Player)) {
+                if (!(sender instanceof Player pTalk)) {
                     DCMessage.sendError(sender, "Only players can talk to NPCs.");
                     return true;
                 }
@@ -504,23 +552,28 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     DCMessage.sendHelp(sender, "Usage: &#FFFFFF/" + label + " talk <characterId>");
                     return true;
                 }
-                dialogueEngine.interact((Player) sender, args[1].toLowerCase());
+                String talkId = args[1].toLowerCase(Locale.ROOT);
+                var talkRouter = DCCosmetics.getInstance().getStoryDialogueRouter();
+                if (talkRouter != null) {
+                    talkRouter.onAnchorInteract(pTalk, talkId + "_default", false);
+                } else {
+                    dialogueEngine.interact(pTalk, talkId);
+                }
                 return true;
 
             case "claim":
-                if (!(sender instanceof Player)) {
+                if (!(sender instanceof Player pClaim)) {
                     DCMessage.sendError(sender, "Only players can claim mission rewards.");
                     return true;
                 }
                 if (args.length < 2) {
-                    DCMessage.sendHelp(sender, "Usage: &#FFFFFF/" + label + " claim <characterId> [stage]");
+                    DCMessage.sendHelp(sender, "Usage: &#FFFFFF/" + label + " claim <characterId>");
                     return true;
                 }
-                Player pClaim = (Player) sender;
-                String cId = args[1].toLowerCase();
-                NpcCharacter charClaim = registry.getCharacter(cId);
-                if (charClaim == null) {
-                    DCMessage.sendError(sender, "Unknown character ID: &#FFFFFF" + cId);
+                String cId = args[1].toLowerCase(Locale.ROOT);
+                var claimRouter = DCCosmetics.getInstance().getStoryDialogueRouter();
+                if (claimRouter != null) {
+                    claimRouter.onAnchorInteract(pClaim, cId + "_default", false);
                     return true;
                 }
                 int stg = 1;
@@ -550,21 +603,13 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     return true;
                 }
                 if (args.length >= 4) {
-                    String sCharId = args[2].toLowerCase();
+                    String sCharId = args[2].toLowerCase(Locale.ROOT);
                     int sNum = 1;
                     try { sNum = Integer.parseInt(args[3]); } catch (NumberFormatException ignored) {}
                     dialogueEngine.markStageCompleted(targetPlayer, sCharId, sNum);
                     DCMessage.sendQuest(sender, "Marked Stage #" + sNum + " for " + sCharId + " as completed for " + targetPlayer.getName() + ".");
                     return true;
                 }
-                return true;
-
-            case "audit":
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
-                }
-                wand.printSector1Audit(sender);
                 return true;
 
             case "skin":
@@ -576,8 +621,12 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     DCMessage.sendHelp(sender, "Usage: /" + label + " skin <charOrDecoId> [file|url|playerName] [citizens|model|all]");
                     return true;
                 }
-                String targetSkinKey = args[1].toLowerCase();
-                NpcCharacter sChar = registry.getCharacter(targetSkinKey);
+                String targetSkinKey = args[1].toLowerCase(Locale.ROOT);
+                StoryArcRegistry skinArcReg = DCCosmetics.getInstance().getStoryArcRegistry();
+                NpcCharacter sChar = skinArcReg != null ? skinArcReg.getCharacter(targetSkinKey) : null;
+                if (sChar == null) sChar = registry.getCharacter(targetSkinKey);
+                final StoryArcRegistry finalSkinArc = skinArcReg;
+                final NpcCharacter finalSChar = sChar;
                 dc.dcessentials.modules.npc.model.DecorationNpc sDeco = (sChar == null && DCCosmetics.getInstance().getDecorationManager() != null)
                         ? DCCosmetics.getInstance().getDecorationManager().getDecoration(targetSkinKey)
                         : null;
@@ -629,7 +678,7 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                             }
                         }
 
-                        if (sChar != null) {
+                        if (finalSChar != null) {
                             registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
                         } else if (DCCosmetics.getInstance().getDecorationManager() != null) {
                             DCCosmetics.getInstance().getDecorationManager().save();
@@ -640,21 +689,35 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                             if (CitizensAPI.getPlugin() != null && CitizensAPI.hasImplementation()) {
                                 for (NPC npc : CitizensAPI.getNPCRegistry()) {
                                     boolean match = false;
-                                    if (sChar != null) {
+                                    if (finalSChar != null) {
                                         String canId = canonManager.resolveCanonId(npc);
-                                        match = canId != null && canId.equalsIgnoreCase(sChar.getId());
+                                        match = canId != null && canId.equalsIgnoreCase(finalSChar.getId());
                                     } else if (npc.data().has("dcnpc_deco_id")) {
                                         match = npc.data().get("dcnpc_deco_id").toString().equalsIgnoreCase(sDeco.getId());
                                     }
                                     if (match && npc.isSpawned() && npc.getEntity() != null) {
-                                        String wName = npc.getEntity().getWorld().getName();
+                                        String npcWorldName = npc.getEntity().getWorld().getName();
                                         if (bakeCitizens) {
                                             DCCosmetics.getInstance().getSkinProcessor().applyProfileSkin(
-                                                    npc, wName, skinDirId, targetFallback, targetProfile.getSkinRevision());
+                                                    npc, npcWorldName, skinDirId, targetFallback, targetProfile.getSkinRevision());
                                         }
                                         canonManager.applyProfileEngine(npc, targetProfile, targetSkinKey, skinDirId, targetFallback);
                                         updated++;
                                     }
+                                }
+                            }
+                            if (finalSChar != null && finalSkinArc != null && DCCosmetics.getInstance().getCitizensMigrationService() != null) {
+                                for (NpcAnchorSpec anchorSpec : finalSkinArc.getAnchorsForCharacter(finalSChar.getId())) {
+                                    if (DCCosmetics.getInstance().getCitizensMigrationService().spawnAnchorAllDimensions(anchorSpec)) {
+                                        updated++;
+                                    }
+                                }
+                            } else if (sDeco != null && DCCosmetics.getInstance().getDecorationManager() != null) {
+                                DCCosmetics.getInstance().getDecorationManager().syncDecorationInstances(sDeco);
+                            }
+                            if (DCCosmetics.getInstance().getPhoenixNpcBackend() != null) {
+                                for (Player online : Bukkit.getOnlinePlayers()) {
+                                    DCCosmetics.getInstance().getPhoenixNpcBackend().syncPlayerView(online);
                                 }
                             }
                             DCMessage.sendGeneral(sender, "Applied baked skin (rev #" + targetProfile.getSkinRevision() + ") to " + updated + " instance(s) of " + targetDisplay + ".");
@@ -686,329 +749,20 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     return true;
                 }
                 dialogueEngine.resetPlayerQuestProgress(pReset);
-                DCMessage.sendQuest(sender, "Completely reset questline progress, stage claims, and timeline for " + pReset.getName() + " back to Chapter 1.");
-                return true;
-
-            // ==============================================================
-            // SPONTANEOUS SPAWN / DESPAWN
-            // ==============================================================
-            case "spawn":
-                if (!(sender instanceof Player)) {
-                    DCMessage.sendError(sender, "Only players can spawn NPCs.");
-                    return true;
+                if (DCCosmetics.getInstance().getStoryProgressStore() != null) {
+                    DCCosmetics.getInstance().getStoryProgressStore().resetPlayer(pReset.getUniqueId(), false);
                 }
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
+                if (DCCosmetics.getInstance().getWaypointManager() != null) {
+                    DCCosmetics.getInstance().getWaypointManager().clearWaypoint(pReset);
                 }
-                if (args.length < 2) {
-                    DCMessage.sendHelp(sender, "Usage: /" + label + " spawn <characterId>");
-                    return true;
+                if (DCCosmetics.getInstance().getPhoenixNpcBackend() != null) {
+                    DCCosmetics.getInstance().getPhoenixNpcBackend().clearWalkOverrides(pReset.getUniqueId());
+                    DCCosmetics.getInstance().getPhoenixNpcBackend().syncPlayerView(pReset);
                 }
-                Player pSpawn = (Player) sender;
-                NpcCharacter cSpawn = registry.getCharacter(args[1].toLowerCase());
-                if (cSpawn == null) {
-                    DCMessage.sendError(sender, "Unknown character ID: " + args[1]);
-                    return true;
-                }
-                if (CitizensAPI.getPlugin() == null) {
-                    DCMessage.sendError(sender, "Citizens plugin is not active.");
-                    return true;
-                }
-                NPC newNpc = CitizensAPI.getNPCRegistry().createNPC(EntityType.PLAYER, cSpawn.getShortName());
-                newNpc.data().setPersistent("dcnpc_id", cSpawn.getId());
-                newNpc.spawn(pSpawn.getLocation());
-                DCCosmetics.getInstance().getSkinProcessor().applyWorldSkin(newNpc, pSpawn.getWorld().getName(), cSpawn.getId());
-                DCCosmetics.getInstance().getNpcCanonManager().configureNpcOverhead(newNpc, cSpawn, pSpawn.getWorld().getName());
-                DCCosmetics.getInstance().getNpcCanonManager().applyEngineMode(newNpc, cSpawn);
-                DCMessage.sendGeneral(sender, "Spawned NPC " + cSpawn.getShortName() + " (Citizens #" + newNpc.getId() + ") at your location.");
-                return true;
-
-            case "remove":
-            case "despawn":
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
-                }
-                if (args.length < 2) {
-                    DCMessage.sendHelp(sender, "Usage: /" + label + " remove <characterId>");
-                    return true;
-                }
-                String remId = args[1].toLowerCase();
-                NPC remNpc = zoneManager.findCitizensNpc(remId, null);
-                if (remNpc != null) {
-                    remNpc.destroy();
-                    DCMessage.sendGeneral(sender, "Despawned NPC " + remId + " (Citizens #" + remNpc.getId() + ").");
-                } else {
-                    DCMessage.sendWarning(sender, "No active spawned NPC found for ID: " + remId);
-                }
-                return true;
-
-            // ==============================================================
-            // STAGES & CHAPTERS MANAGEMENT
-            // ==============================================================
-            case "stages":
-            case "chapters":
-                if (!(sender instanceof Player)) {
-                    DCMessage.sendError(sender, "Only players can open the stages GUI.");
-                    return true;
-                }
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
-                }
-                Player pStg = (Player) sender;
-                if (args.length < 2) {
-                    DCMessage.sendHelp(sender, "Usage: /" + label + " stages <characterId>");
-                    return true;
-                }
-                if (stageEditorGUI != null) {
-                    stageEditorGUI.open(pStg, args[1].toLowerCase());
-                }
-                return true;
-
-            case "setreward":
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
-                }
-                if (args.length < 4) {
-                    DCMessage.sendHelp(sender, "Usage: /" + label + " setreward <characterId> <stageNum> <cashAmount>");
-                    return true;
-                }
-                NpcCharacter cReward = registry.getCharacter(args[1].toLowerCase());
-                if (cReward == null) {
-                    DCMessage.sendError(sender, "Character not found: " + args[1]);
-                    return true;
-                }
-                try {
-                    int sNum = Integer.parseInt(args[2]);
-                    double amt = Double.parseDouble(args[3]);
-                    NpcStage stgReward = cReward.getStage(sNum);
-                    if (stgReward != null) {
-                        stgReward.setCashReward(amt);
-                        registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-                        DCMessage.sendQuest(sender, "Set cash reward for " + cReward.getShortName() + " Ch." + sNum + " to: $" + amt);
-                    } else {
-                        DCMessage.sendError(sender, "Stage #" + sNum + " not found on character " + args[1]);
-                    }
-                } catch (NumberFormatException e) {
-                    DCMessage.sendError(sender, "Invalid number format for stage or cash amount.");
-                }
-                return true;
-
-            case "setcmd":
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
-                }
-                if (args.length < 4) {
-                    DCMessage.sendHelp(sender, "Usage: /" + label + " setcmd <characterId> <stageNum> <command>");
-                    return true;
-                }
-                NpcCharacter cCmd = registry.getCharacter(args[1].toLowerCase());
-                if (cCmd == null) {
-                    DCMessage.sendError(sender, "Character not found: " + args[1]);
-                    return true;
-                }
-                try {
-                    int sNum = Integer.parseInt(args[2]);
-                    String cmdStr = String.join(" ", Arrays.copyOfRange(args, 3, args.length));
-                    if (cmdStr.startsWith("/")) cmdStr = cmdStr.substring(1);
-                    NpcStage stgCmd = cCmd.getStage(sNum);
-                    if (stgCmd != null) {
-                        stgCmd.setExecutionCommand(cmdStr);
-                        registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-                        DCMessage.sendQuest(sender, "Set execution command for " + cCmd.getShortName() + " Ch." + sNum + " to: /" + cmdStr);
-                    } else {
-                        DCMessage.sendError(sender, "Stage #" + sNum + " not found on character " + args[1]);
-                    }
-                } catch (NumberFormatException e) {
-                    DCMessage.sendError(sender, "Invalid stage number.");
-                }
-                return true;
-
-            case "setitem":
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
-                }
-                if (args.length < 4) {
-                    DCMessage.sendHelp(sender, "Usage: /" + label + " setitem <characterId> <stageNum> <itemName>");
-                    return true;
-                }
-                NpcCharacter cItem = registry.getCharacter(args[1].toLowerCase());
-                if (cItem == null) {
-                    DCMessage.sendError(sender, "Character not found: " + args[1]);
-                    return true;
-                }
-                try {
-                    int sNum = Integer.parseInt(args[2]);
-                    String itemStr = String.join(" ", Arrays.copyOfRange(args, 3, args.length));
-                    NpcStage stgItem = cItem.getStage(sNum);
-                    if (stgItem != null) {
-                        stgItem.setRewardItemName(itemStr);
-                        registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-                        DCMessage.sendQuest(sender, "Set reward item for " + cItem.getShortName() + " Ch." + sNum + " to: " + itemStr);
-                    }
-                } catch (NumberFormatException e) {
-                    DCMessage.sendError(sender, "Invalid stage number.");
-                }
-                return true;
-
-            case "settitle":
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
-                }
-                if (args.length < 4) {
-                    DCMessage.sendHelp(sender, "Usage: /" + label + " settitle <characterId> <stageNum> <title>");
-                    return true;
-                }
-                NpcCharacter cTit = registry.getCharacter(args[1].toLowerCase());
-                if (cTit == null) {
-                    DCMessage.sendError(sender, "Character not found: " + args[1]);
-                    return true;
-                }
-                try {
-                    int sNum = Integer.parseInt(args[2]);
-                    String titStr = String.join(" ", Arrays.copyOfRange(args, 3, args.length));
-                    NpcStage stgTit = cTit.getStage(sNum);
-                    if (stgTit != null) {
-                        stgTit.setTitle(titStr);
-                        registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-                        DCMessage.sendQuest(sender, "Set chapter title for " + cTit.getShortName() + " Ch." + sNum + " to: " + titStr);
-                    }
-                } catch (NumberFormatException e) {
-                    DCMessage.sendError(sender, "Invalid stage number.");
-                }
-                return true;
-
-            case "setobj":
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
-                }
-                if (args.length < 4) {
-                    DCMessage.sendHelp(sender, "Usage: /" + label + " setobj <characterId> <stageNum> <objective>");
-                    return true;
-                }
-                NpcCharacter cObj = registry.getCharacter(args[1].toLowerCase());
-                if (cObj == null) {
-                    DCMessage.sendError(sender, "Character not found: " + args[1]);
-                    return true;
-                }
-                try {
-                    int sNum = Integer.parseInt(args[2]);
-                    String objStr = String.join(" ", Arrays.copyOfRange(args, 3, args.length));
-                    NpcStage stgObj = cObj.getStage(sNum);
-                    if (stgObj != null) {
-                        stgObj.setObjective(objStr);
-                        registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-                        DCMessage.sendQuest(sender, "Set objective for " + cObj.getShortName() + " Ch." + sNum + " to: " + objStr);
-                    }
-                } catch (NumberFormatException e) {
-                    DCMessage.sendError(sender, "Invalid stage number.");
-                }
-                return true;
-
-            case "setdialogue":
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
-                }
-                if (args.length < 4) {
-                    DCMessage.sendHelp(sender, "Usage: /" + label + " setdialogue <characterId> <stageNum> <dialogueText>");
-                    return true;
-                }
-                NpcCharacter cDia = registry.getCharacter(args[1].toLowerCase());
-                if (cDia == null) {
-                    DCMessage.sendError(sender, "Character not found: " + args[1]);
-                    return true;
-                }
-                try {
-                    int sNum = Integer.parseInt(args[2]);
-                    String diaStr = String.join(" ", Arrays.copyOfRange(args, 3, args.length));
-                    NpcStage stgDia = cDia.getStage(sNum);
-                    if (stgDia != null) {
-                        stgDia.setDialogueLine(diaStr);
-                        registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-                        DCMessage.sendQuest(sender, "Set intro dialogue for " + cDia.getShortName() + " Ch." + sNum + ".");
-                    }
-                } catch (NumberFormatException e) {
-                    DCMessage.sendError(sender, "Invalid stage number.");
-                }
-                return true;
-
-            case "setcomp":
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
-                }
-                if (args.length < 4) {
-                    DCMessage.sendHelp(sender, "Usage: /" + label + " setcomp <characterId> <stageNum> <completionText>");
-                    return true;
-                }
-                NpcCharacter cComp = registry.getCharacter(args[1].toLowerCase());
-                if (cComp == null) {
-                    DCMessage.sendError(sender, "Character not found: " + args[1]);
-                    return true;
-                }
-                try {
-                    int sNum = Integer.parseInt(args[2]);
-                    String compStr = String.join(" ", Arrays.copyOfRange(args, 3, args.length));
-                    NpcStage stgComp = cComp.getStage(sNum);
-                    if (stgComp != null) {
-                        stgComp.setCompletionLine(compStr);
-                        registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-                        DCMessage.sendQuest(sender, "Set completion dialogue for " + cComp.getShortName() + " Ch." + sNum + ".");
-                    }
-                } catch (NumberFormatException e) {
-                    DCMessage.sendError(sender, "Invalid stage number.");
-                }
-                return true;
-
-            case "setaction":
-                if (!hasAdminPerm(sender)) {
-                    DCMessage.sendError(sender, "You do not have permission to execute this command.");
-                    return true;
-                }
-                if (args.length < 4) {
-                    DCMessage.sendHelp(sender, "Usage: /" + label + " setaction <characterId> <stageNum> <type> [targetCsv] [count] [radius]");
-                    return true;
-                }
-                NpcCharacter cAct = registry.getCharacter(args[1].toLowerCase());
-                if (cAct == null) {
-                    DCMessage.sendError(sender, "Character not found: " + args[1]);
-                    return true;
-                }
-                try {
-                    int sNum = Integer.parseInt(args[2]);
-                    NpcStage stgAct = cAct.getStage(sNum);
-                    if (stgAct == null) {
-                        DCMessage.sendError(sender, "Stage " + sNum + " not found for " + cAct.getId() + ".");
-                        return true;
-                    }
-                    StageActionType actType = StageActionType.parse(args[3]);
-                    if (!args[3].equalsIgnoreCase("NONE") && actType == StageActionType.NONE) {
-                        String validTypes = Arrays.stream(StageActionType.values()).map(Enum::name).collect(Collectors.joining(", "));
-                        DCMessage.sendError(sender, "Unknown action type: " + args[3] + ". Valid: " + validTypes);
-                        return true;
-                    }
-                    String targetCsv = (actType == StageActionType.NONE) ? "none" : (args.length >= 5 ? args[4] : "ANY");
-                    int count = (actType == StageActionType.NONE) ? 1 : (args.length >= 6 ? Math.max(1, Integer.parseInt(args[5])) : 1);
-                    double radius = (actType == StageActionType.NONE) ? 24.0 : (args.length >= 7 ? Math.max(0.0, Double.parseDouble(args[6])) : stgAct.getActionRadius());
-
-                    stgAct.setActionType(actType);
-                    stgAct.setActionTarget(targetCsv);
-                    stgAct.setActionCount(count);
-                    stgAct.setActionRadius(radius);
-                    registry.saveCustomStages(DCCosmetics.getInstance().getDataFolder());
-                    DCMessage.sendQuest(sender, "Bound world task for &#FFFFFF" + cAct.getShortName() + " Ch." + sNum
-                            + " &#F3E8FF→ &#FFFFFF" + actType.name() + " &#F3E8FF(target=" + stgAct.getActionTarget()
-                            + ", count=" + stgAct.getActionCount() + ", radius=" + (int) Math.round(stgAct.getActionRadius()) + "m)");
-                } catch (NumberFormatException e) {
-                    DCMessage.sendError(sender, "Invalid numeric parameter for stage, count, or radius.");
+                DCMessage.sendQuest(sender, "Completely reset storyline progress, flags, faction standing, and memories for &#FFFFFF"
+                        + pReset.getName() + " &#F3E8FFback to Act I (Echo -> Corvus).");
+                if (pReset.isOnline() && !pReset.equals(sender)) {
+                    DCMessage.sendQuest(pReset, "Your storyline progression has been reset to Act I. Speak with &#38BDF8Echo &#F3E8FFin Sanctuary Plaza.");
                 }
                 return true;
 
@@ -1360,25 +1114,47 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                 canonManager.loadLocations();
                 registry.initializeDefaults();
                 registry.loadCustomStages(DCCosmetics.getInstance().getDataFolder());
+                if (DCCosmetics.getInstance().getStoryArcRegistry() != null) {
+                    DCCosmetics.getInstance().getStoryArcRegistry().reload();
+                    var migSvc = DCCosmetics.getInstance().getCitizensMigrationService();
+                    if (migSvc != null) {
+                        for (var anchor : DCCosmetics.getInstance().getStoryArcRegistry().getAllAnchors()) {
+                            migSvc.spawnAnchorAllDimensions(anchor);
+                        }
+                    }
+                }
+                dc.dcessentials.modules.items.util.FontImageUtil.clearCache();
                 if (DCCosmetics.getInstance().getSceneCatalog() != null) DCCosmetics.getInstance().getSceneCatalog().reload();
                 if (DCCosmetics.getInstance().getDecorationManager() != null) {
                     DCCosmetics.getInstance().getDecorationManager().load();
                     DCCosmetics.getInstance().getDecorationManager().syncAllDecorations();
                 }
-                DCMessage.sendGeneral(sender, "Reloaded districts, anchors, custom stages, Scenes catalog & Decoration NPCs.");
+                if (DCCosmetics.getInstance().getPhoenixNpcBackend() != null) {
+                    for (Player online : Bukkit.getOnlinePlayers()) {
+                        DCCosmetics.getInstance().getPhoenixNpcBackend().syncPlayerView(online);
+                    }
+                }
+                DCMessage.sendGeneral(sender, "Reloaded districts, anchors, cast, story arcs & decorations.");
                 return true;
 
             case "gui":
             case "admin":
             case "tracker":
-                if (sender instanceof Player) {
-                    trackerGUI.open((Player) sender);
+                if (sender instanceof Player pGui) {
+                    var guiStudio = DCCosmetics.getInstance() != null ? DCCosmetics.getInstance().getNpcPlacementStudioGUI() : null;
+                    if (guiStudio != null) {
+                        guiStudio.open(pGui);
+                    } else if (warpMenuGUI != null) {
+                        warpMenuGUI.open(pGui);
+                    }
                 } else {
-                    List<String> missing = zoneManager.getMissingNpcs(registry);
+                    StoryArcRegistry arcCon = DCCosmetics.getInstance().getStoryArcRegistry();
+                    int chars = arcCon != null ? arcCon.getAllCharacters().size() : 0;
+                    int anchors = arcCon != null ? arcCon.getAllAnchors().size() : 0;
                     sender.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
                     DCMessage.sendGeneral(sender, "Dragoncote District & NPC Status");
-                    sender.sendMessage(ColorUtil.colorize("  &7Total Districts: &#FFFFFF" + zoneManager.getAllZones().size()));
-                    sender.sendMessage(ColorUtil.colorize("  &7Missing NPCs (" + missing.size() + "): &#FCA5A5" + String.join(", ", missing)));
+                    sender.sendMessage(ColorUtil.colorize("  &7Total Districts: &#FFFFFF" + zoneManager.getAllZones().size()
+                            + " &8| &7Cast: &#FFFFFF" + chars + " &8| &7Anchors: &#0CBF93" + anchors));
                     sender.sendMessage(ColorUtil.colorize("&8&m----------------------------------------"));
                 }
                 return true;
@@ -1395,7 +1171,17 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                         return true;
                     }
                     dialogueEngine.resetPlayerQuestProgress(pTReset);
-                    DCMessage.sendQuest(sender, "Completely reset questline progress for " + pTReset.getName() + " back to Chapter 1.");
+                    if (DCCosmetics.getInstance().getWaypointManager() != null) {
+                        DCCosmetics.getInstance().getWaypointManager().clearWaypoint(pTReset);
+                    }
+                    if (DCCosmetics.getInstance().getStoryProgressStore() != null) {
+                        DCCosmetics.getInstance().getStoryProgressStore().resetPlayer(pTReset.getUniqueId(), false);
+                        if (DCCosmetics.getInstance().getPhoenixNpcBackend() != null) {
+                            DCCosmetics.getInstance().getPhoenixNpcBackend().clearWalkOverrides(pTReset.getUniqueId());
+                            DCCosmetics.getInstance().getPhoenixNpcBackend().syncPlayerView(pTReset);
+                        }
+                    }
+                    DCMessage.sendQuest(sender, "Completely reset storyline progress for " + pTReset.getName() + ".");
                     return true;
                 }
                 if (sender instanceof Player) {
@@ -1569,10 +1355,10 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
             List<String> subs = new ArrayList<>();
             if (isAdmin) {
                 subs.addAll(Arrays.asList(
-                    "help", "list", "status", "setup", "canon", "purge", "fixnames", "refresh", "scene", "deco", "path", "venue", "wand", "editor", "edit", "track", "waypoint",
-                    "warp", "warpmenu", "tp", "loc", "spawn", "remove", "despawn", "talk", "claim",
-                    "stages", "setreward", "setcmd", "setitem", "settitle", "setobj", "setdialogue", "setcomp", "setaction", "memory", "puzzle",
-                    "stage", "reset", "timeline", "gui", "admin", "skin", "audit", "reload"
+                    "help", "setup", "studio", "migrate", "clean", "purge", "list", "status", "refresh",
+                    "tp", "loc", "editor", "edit", "skin", "stage", "reset", "timeline",
+                    "scene", "deco", "path", "venue", "memory", "puzzle", "track", "waypoint",
+                    "warp", "warpmenu", "talk", "claim", "gui", "admin", "reload"
                 ));
             } else {
                 subs.addAll(Arrays.asList("help", "track", "waypoint", "talk", "claim", "warp", "gui", "timeline", "puzzle"));
@@ -1584,13 +1370,21 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
             String sub = args[0].toLowerCase();
 
             switch (sub) {
-                case "canon":
+                case "studio":
                 case "setup":
-                    return Arrays.asList("live", "test", "all").stream()
+                    return Arrays.stream(dc.dcessentials.modules.npc.model.StoryDistrict.values())
+                            .map(dc.dcessentials.modules.npc.model.StoryDistrict::getId)
                             .filter(s -> s.startsWith(args[1].toLowerCase())).collect(Collectors.toList());
 
+                case "migrate":
+                    return Arrays.asList("preview", "execute").stream()
+                            .filter(s -> s.startsWith(args[1].toLowerCase())).collect(Collectors.toList());
+
+                case "clean":
+                    return Collections.emptyList();
+
                 case "purge":
-                    return Arrays.asList("all", "test", "live", "cliff", "scenes", "replace").stream()
+                    return Arrays.asList("all", "test", "live", "cliff", "scenes").stream()
                             .filter(s -> s.startsWith(args[1].toLowerCase())).collect(Collectors.toList());
 
                 case "scene":
@@ -1598,30 +1392,26 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                     return Arrays.asList("forge", "market", "pigeons", "crows", "fishermen", "spawner", "env", "auto", "tool", "spawn", "purge").stream()
                             .filter(s -> s.startsWith(args[1].toLowerCase())).collect(Collectors.toList());
 
-                case "wand":
-                    List<String> wandOpts = new ArrayList<>(Arrays.asList("setup", "editor", "edit", "undo", "skip", "audit"));
-                    for (int i = 1; i <= registry.getWandOrder().size(); i++) {
-                        wandOpts.add(String.valueOf(i));
-                    }
-                    wandOpts.addAll(registry.getWandOrder());
-                    return wandOpts.stream().filter(s -> s.startsWith(args[1].toLowerCase())).collect(Collectors.toList());
-
                 case "editor":
                 case "edit":
                 case "talk":
-                case "spawn":
-                case "remove":
-                case "despawn":
                 case "tp":
+                case "goto":
                 case "loc":
+                case "setloc":
                 case "skin":
-                    List<String> skinIds = registry.getAllCharacters().stream().map(NpcCharacter::getId).collect(Collectors.toList());
-                    if (DCCosmetics.getInstance().getDecorationManager() != null) {
+                    Set<String> charOpts = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+                    StoryArcRegistry tabArc = DCCosmetics.getInstance().getStoryArcRegistry();
+                    if (tabArc != null) {
+                        tabArc.getAllCharacters().forEach(c -> charOpts.add(c.getId()));
+                    }
+                    registry.getAllCharacters().forEach(c -> charOpts.add(c.getId()));
+                    if (sub.equals("skin") && DCCosmetics.getInstance().getDecorationManager() != null) {
                         for (dc.dcessentials.modules.npc.model.DecorationNpc d : DCCosmetics.getInstance().getDecorationManager().getAllDecorations()) {
-                            skinIds.add(d.getId());
+                            charOpts.add(d.getId());
                         }
                     }
-                    return skinIds.stream().filter(id -> id.startsWith(args[1].toLowerCase())).collect(Collectors.toList());
+                    return charOpts.stream().filter(id -> id.toLowerCase().startsWith(args[1].toLowerCase())).collect(Collectors.toList());
 
                 case "deco":
                 case "decoration":
@@ -1635,21 +1425,12 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                             .filter(s -> s.startsWith(args[1].toLowerCase())).collect(Collectors.toList());
 
                 case "claim":
-                case "stages":
-                case "chapters":
-                case "setreward":
-                case "setcmd":
-                case "setitem":
-                case "settitle":
-                case "setobj":
-                case "setdialogue":
-                case "setcomp":
-                case "setaction":
                 case "venue":
-                    return registry.getAllCharacters().stream()
-                            .map(NpcCharacter::getId)
-                            .filter(id -> id.startsWith(args[1].toLowerCase()))
-                            .collect(Collectors.toList());
+                    Set<String> cOpts = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+                    StoryArcRegistry tabArc2 = DCCosmetics.getInstance().getStoryArcRegistry();
+                    if (tabArc2 != null) tabArc2.getAllCharacters().forEach(c -> cOpts.add(c.getId()));
+                    registry.getAllCharacters().forEach(c -> cOpts.add(c.getId()));
+                    return cOpts.stream().filter(id -> id.toLowerCase().startsWith(args[1].toLowerCase())).collect(Collectors.toList());
 
                 case "memory":
                     return Arrays.asList("list", "give", "grant", "play").stream()
@@ -1683,9 +1464,6 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                             .filter(n -> n.toLowerCase().startsWith(args[1].toLowerCase()))
                             .collect(Collectors.toList());
 
-                case "audit":
-                    return Collections.emptyList();
-
                 case "timeline":
                     return Arrays.asList("view", "reset").stream()
                             .filter(s -> s.startsWith(args[1].toLowerCase())).collect(Collectors.toList());
@@ -1694,7 +1472,7 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
 
         if (args.length == 3) {
             String sub = args[0].toLowerCase();
-            if (sub.equals("stage") || sub.equals("stages") || sub.equals("chapters")) {
+            if (sub.equals("stage")) {
                 return registry.getAllCharacters().stream()
                         .map(NpcCharacter::getId)
                         .filter(id -> id.startsWith(args[2].toLowerCase()))
@@ -1709,18 +1487,6 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
                 return Arrays.asList("club", "stripclub", "casino", "vip_lounge", "bar", "lounge", "off").stream()
                         .filter(s -> s.startsWith(args[2].toLowerCase()))
                         .collect(Collectors.toList());
-            }
-            if (sub.equals("setreward") || sub.equals("setcmd") || sub.equals("setitem") ||
-                sub.equals("settitle") || sub.equals("setobj") || sub.equals("setdialogue") ||
-                sub.equals("setcomp") || sub.equals("setaction")) {
-                NpcCharacter targetChar = registry.getCharacter(args[1].toLowerCase());
-                if (targetChar != null) {
-                    return targetChar.getStages().keySet().stream()
-                            .map(String::valueOf)
-                            .filter(s -> s.startsWith(args[2]))
-                            .collect(Collectors.toList());
-                }
-                return Arrays.asList("1", "2", "3", "4", "5").stream().filter(s -> s.startsWith(args[2])).collect(Collectors.toList());
             }
             if (sub.equals("memory")) {
                 String mSub = args[1].toLowerCase();
@@ -1772,12 +1538,6 @@ public class DCNpcCommand implements CommandExecutor, TabCompleter {
         if (args.length == 4 && args[0].equalsIgnoreCase("stage")) {
             return Arrays.asList("1", "2", "3", "4", "5").stream()
                     .filter(s -> s.startsWith(args[3]))
-                    .collect(Collectors.toList());
-        }
-        if (args.length == 4 && args[0].equalsIgnoreCase("setaction")) {
-            return Arrays.stream(StageActionType.values())
-                    .map(Enum::name)
-                    .filter(s -> s.toLowerCase().startsWith(args[3].toLowerCase()))
                     .collect(Collectors.toList());
         }
         if (args.length == 4 && args[0].equalsIgnoreCase("memory")) {

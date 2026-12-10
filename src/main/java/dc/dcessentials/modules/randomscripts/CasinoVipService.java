@@ -653,6 +653,7 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
         }
         testModePlayers.add(uid);
         insideLounge.remove(uid);
+        insideClubLounge.remove(uid);
         return true;
     }
 
@@ -665,6 +666,10 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
             return false;
         }
         return isInRegion(loc, clubRegionName);
+    }
+
+    public boolean isInRestrictedVipZone(Location loc) {
+        return isInVipZone(loc) || isInClubZone(loc);
     }
 
     private boolean isInRegion(Location loc, String targetRegion) {
@@ -721,25 +726,28 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
 
             boolean inCasino = isInVipZone(loc);
             boolean inClub = isInClubZone(loc);
+            boolean inAnyVip = inCasino || inClub;
+
+            if (inAnyVip && !isAuthorized(player)) {
+                insideLounge.remove(uid);
+                insideClubLounge.remove(uid);
+                ejectPlayerWithKnockback(player, loc, null, true);
+                continue;
+            }
 
             if (inCasino) {
-                if (!isAuthorized(player)) {
-                    ejectPlayerWithKnockback(player, loc, null, true);
-                } else {
-                    boolean entered = insideLounge.add(uid);
-                    PlayerVipPrefs prefs = getPrefs(uid);
-                    if (entered) {
-                        onVipEntered(player, prefs);
-                    } else if (refreshBuff) {
-                        syncLoungeSpeed(player, prefs);
-                    }
+                boolean entered = insideLounge.add(uid);
+                PlayerVipPrefs prefs = getPrefs(uid);
+                if (entered) {
+                    onVipEntered(player, prefs);
+                } else if (refreshBuff) {
+                    syncLoungeSpeed(player, prefs);
                 }
             } else {
-                lastSafeLocations.put(uid, loc.clone());
                 insideLounge.remove(uid);
             }
 
-            if (inClub && isAuthorized(player)) {
+            if (inClub) {
                 boolean enteredClub = insideClubLounge.add(uid);
                 PlayerVipPrefs prefs = getPrefs(uid);
                 if (enteredClub) {
@@ -751,7 +759,8 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
                 insideClubLounge.remove(uid);
             }
 
-            if (!inCasino && !inClub) {
+            if (!inAnyVip) {
+                lastSafeLocations.put(uid, loc.clone());
                 removeLoungeSpeedIfManaged(player);
             }
         }
@@ -774,12 +783,14 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
         }
 
         Player player = event.getPlayer();
-        boolean toInZone = isInVipZone(to);
-        boolean fromInZone = from.getWorld().getName().equalsIgnoreCase(regionWorld) && isInVipZone(from);
+        boolean toCasino = isInVipZone(to);
+        boolean toClub = isInClubZone(to);
+        boolean toRestricted = toCasino || toClub;
+        boolean fromRestricted = from.getWorld().getName().equalsIgnoreCase(regionWorld) && isInRestrictedVipZone(from);
 
-        if (toInZone) {
+        if (toRestricted) {
             if (!isAuthorized(player)) {
-                if (!fromInZone) {
+                if (!fromRestricted) {
                     Location safeFrom = from.clone();
                     safeFrom.setYaw(to.getYaw());
                     safeFrom.setPitch(to.getPitch());
@@ -793,12 +804,16 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
                 return;
             }
 
-            if (!fromInZone && insideLounge.add(player.getUniqueId())) {
+            if (toCasino && insideLounge.add(player.getUniqueId())) {
                 onVipEntered(player, getPrefs(player.getUniqueId()));
+            }
+            if (toClub && insideClubLounge.add(player.getUniqueId())) {
+                onClubEntered(player, getPrefs(player.getUniqueId()));
             }
         } else {
             lastSafeLocations.put(player.getUniqueId(), to.clone());
-            if (fromInZone && insideLounge.remove(player.getUniqueId())) {
+            boolean leftAny = insideLounge.remove(player.getUniqueId()) | insideClubLounge.remove(player.getUniqueId());
+            if (fromRestricted && leftAny) {
                 removeLoungeSpeedIfManaged(player);
             }
         }
@@ -808,7 +823,7 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
     public void onVehicleMove(VehicleMoveEvent event) {
         Location to = event.getTo();
         if (to.getWorld() == null || !to.getWorld().getName().equalsIgnoreCase(regionWorld)) return;
-        if (!isInVipZone(to)) return;
+        if (!isInRestrictedVipZone(to)) return;
 
         for (var passenger : new ArrayList<>(event.getVehicle().getPassengers())) {
             if (passenger instanceof Player player && !isAuthorized(player)) {
@@ -824,13 +839,14 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
 
         Player player = event.getPlayer();
         if (!to.getWorld().getName().equalsIgnoreCase(regionWorld)) {
-            if (insideLounge.remove(player.getUniqueId())) {
+            boolean removed = insideLounge.remove(player.getUniqueId()) | insideClubLounge.remove(player.getUniqueId());
+            if (removed) {
                 Bukkit.getScheduler().runTask(plugin, () -> removeLoungeSpeedIfManaged(player));
             }
             return;
         }
 
-        if (isInVipZone(to)) {
+        if (isInRestrictedVipZone(to)) {
             if (!isAuthorized(player)) {
                 event.setCancelled(true);
                 dismountAndStopGliding(player);
@@ -839,14 +855,20 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
                 return;
             }
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                if (player.isOnline() && isInVipZone(player.getLocation()) && isAuthorized(player)) {
-                    if (insideLounge.add(player.getUniqueId())) {
-                        onVipEntered(player, getPrefs(player.getUniqueId()));
-                    }
+                if (!player.isOnline() || !isAuthorized(player)) return;
+                Location cur = player.getLocation();
+                if (isInVipZone(cur) && insideLounge.add(player.getUniqueId())) {
+                    onVipEntered(player, getPrefs(player.getUniqueId()));
+                }
+                if (isInClubZone(cur) && insideClubLounge.add(player.getUniqueId())) {
+                    onClubEntered(player, getPrefs(player.getUniqueId()));
                 }
             }, 2L);
-        } else if (insideLounge.remove(player.getUniqueId())) {
-            Bukkit.getScheduler().runTask(plugin, () -> removeLoungeSpeedIfManaged(player));
+        } else {
+            boolean removed = insideLounge.remove(player.getUniqueId()) | insideClubLounge.remove(player.getUniqueId());
+            if (removed) {
+                Bukkit.getScheduler().runTask(plugin, () -> removeLoungeSpeedIfManaged(player));
+            }
         }
     }
 
@@ -855,12 +877,18 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
         Player player = event.getPlayer();
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (!player.isOnline()) return;
-            if (!isInVipZone(player.getLocation())) return;
+            Location loc = player.getLocation();
+            if (!isInRestrictedVipZone(loc)) return;
             if (!isAuthorized(player)) {
                 lastSafeLocations.remove(player.getUniqueId());
-                ejectPlayerWithKnockback(player, player.getLocation(), null, true);
-            } else if (insideLounge.add(player.getUniqueId())) {
-                onVipEntered(player, getPrefs(player.getUniqueId()));
+                ejectPlayerWithKnockback(player, loc, null, true);
+            } else {
+                if (isInVipZone(loc) && insideLounge.add(player.getUniqueId())) {
+                    onVipEntered(player, getPrefs(player.getUniqueId()));
+                }
+                if (isInClubZone(loc) && insideClubLounge.add(player.getUniqueId())) {
+                    onClubEntered(player, getPrefs(player.getUniqueId()));
+                }
             }
         }, 5L);
     }
@@ -871,18 +899,20 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
         lastSafeLocations.remove(uid);
         denyCooldowns.remove(uid);
         welcomeCooldowns.remove(uid);
+        clubWelcomeCooldowns.remove(uid);
         suppressCasinoCmdUntil.remove(uid);
         lastCrouchPressMs.remove(uid);
         elevatorCooldownUntil.remove(uid);
         testModePlayers.remove(uid);
         insideLounge.remove(uid);
+        insideClubLounge.remove(uid);
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPlayerToggleSneak(PlayerToggleSneakEvent event) {
         if (!elevatorEnabled || !event.isSneaking()) return;
         Player player = event.getPlayer();
-        if (player.isFlying()) return;
+        if (player.isFlying() || player.isInsideVehicle()) return;
 
         Location loc = player.getLocation();
         World w = loc.getWorld();
@@ -894,21 +924,31 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
         Long cdUntil = elevatorCooldownUntil.get(uid);
         if (cdUntil != null && now < cdUntil) return;
 
-        // Only count double-crouches when physically inside/beneath the VIP bridge reference column
-        ProtectedRegion vipRegion = getVipRegion(w);
-        if (vipRegion == null) return;
-        if (!isInVipZone(loc) && !isColumnInVipFootprint(w, loc.getBlockX(), loc.getBlockZ(), vipRegion, elevatorHorizontalMargin)) {
+        ProtectedRegion vipRegion = getRegionByName(w, regionName);
+        ProtectedRegion clubRegion = getRegionByName(w, clubRegionName);
+        boolean inVipScope = vipRegion != null && (isInVipZone(loc)
+                || isColumnInVipFootprint(w, loc.getBlockX(), loc.getBlockZ(), vipRegion, elevatorHorizontalMargin));
+        boolean inClubScope = clubRegion != null && (isInClubZone(loc)
+                || isColumnInVipFootprint(w, loc.getBlockX(), loc.getBlockZ(), clubRegion, elevatorHorizontalMargin));
+        if (!inVipScope && !inClubScope) {
             return;
         }
 
         Long prevTap = lastCrouchPressMs.get(uid);
-        if (prevTap == null || (now - prevTap) > elevatorCrouchWindowMs) {
+        long windowMs = Math.max(elevatorCrouchWindowMs, 850L);
+        if (prevTap == null || (now - prevTap) > windowMs) {
             lastCrouchPressMs.put(uid, now);
             return;
         }
         lastCrouchPressMs.remove(uid);
 
-        ElevatorResult dest = findElevatorDestination(loc, vipRegion);
+        ElevatorResult dest = null;
+        if (inVipScope) {
+            dest = findElevatorDestination(loc, vipRegion, false);
+        }
+        if (dest == null && inClubScope) {
+            dest = findElevatorDestination(loc, clubRegion, true);
+        }
         if (dest == null) {
             player.sendActionBar(ColorUtil.toComponent("&#94A3B8VIP Elevator: No clear landing spot directly "
                     + (loc.getY() < elevatorBridgeSplitY ? "above" : "below") + "."));
@@ -932,14 +972,18 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
     private record ElevatorResult(boolean ascending, Location destination) {}
 
     private @Nullable ProtectedRegion getVipRegion(@Nullable World world) {
-        if (world == null || !world.getName().equalsIgnoreCase(regionWorld)) return null;
+        return getRegionByName(world, regionName);
+    }
+
+    private @Nullable ProtectedRegion getRegionByName(@Nullable World world, @Nullable String name) {
+        if (name == null || name.isBlank() || world == null || !world.getName().equalsIgnoreCase(regionWorld)) return null;
         if (!Bukkit.getPluginManager().isPluginEnabled("WorldGuard")) return null;
         try {
             RegionManager rm = WorldGuard.getInstance()
                     .getPlatform()
                     .getRegionContainer()
                     .get(BukkitAdapter.adapt(world));
-            return rm != null ? rm.getRegion(regionName) : null;
+            return rm != null ? rm.getRegion(name) : null;
         } catch (Throwable ignored) {
             return null;
         }
@@ -957,29 +1001,41 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
         return false;
     }
 
-    private @Nullable ElevatorResult findElevatorDestination(Location loc, ProtectedRegion vipRegion) {
+    private @Nullable ElevatorResult findElevatorDestination(Location loc, ProtectedRegion targetRegion, boolean dynamicBounds) {
         World world = loc.getWorld();
-        if (world == null) return null;
+        if (world == null || targetRegion == null) return null;
 
         int bx = loc.getBlockX();
         int bz = loc.getBlockZ();
         double py = loc.getY();
 
-        if (py < elevatorBridgeSplitY) {
-            if (py < elevatorGroundMinY - 1.5) return null;
-            if (!isColumnInVipFootprint(world, bx, bz, vipRegion, elevatorHorizontalMargin)) return null;
+        int regMinY = targetRegion.getMinimumPoint().y();
+        int regMaxY = targetRegion.getMaximumPoint().y();
+        double splitY = dynamicBounds ? (regMinY - 0.2) : Math.min(elevatorBridgeSplitY, regMinY - 0.2);
+        if (!dynamicBounds && regMinY >= elevatorVipMinY && regMinY <= elevatorVipMaxY) {
+            splitY = elevatorBridgeSplitY;
+        }
+        int upMinY = dynamicBounds ? regMinY : Math.max(elevatorVipMinY, regMinY);
+        int upMaxY = dynamicBounds ? Math.max(regMinY + 6, Math.min(regMaxY, regMinY + 12)) : Math.max(elevatorVipMaxY, regMinY + 6);
+        int downMinY = dynamicBounds ? Math.max(world.getMinHeight() + 2, regMinY - 14) : Math.min(elevatorGroundMinY, regMinY - 12);
+        int downMaxY = dynamicBounds ? (regMinY - 1) : Math.min(elevatorGroundMaxY, regMinY - 1);
+
+        if (py < splitY) {
+            if (py < downMinY - 2.0) return null;
+            if (!isColumnInVipFootprint(world, bx, bz, targetRegion, elevatorHorizontalMargin)) return null;
             Location dest = findSafeSurfaceInRange(world, loc, bx, bz,
-                    elevatorVipMinY, elevatorVipMaxY, true, true, vipRegion);
+                    upMinY, upMaxY, true, true, targetRegion);
             return dest != null ? new ElevatorResult(true, dest) : null;
         } else {
-            if (py > elevatorVipMaxY + 2.5) return null;
-            if (!isInVipZone(loc) && !isColumnInVipFootprint(world, bx, bz, vipRegion, elevatorHorizontalMargin)) {
+            if (py > Math.max(regMaxY, upMaxY) + 2.5) return null;
+            if (!targetRegion.contains(bx, (int) Math.floor(py), bz)
+                    && !isColumnInVipFootprint(world, bx, bz, targetRegion, elevatorHorizontalMargin)) {
                 return null;
             }
-            int topDownStart = Math.min(elevatorGroundMaxY, (int) Math.floor(py) - 2);
-            if (topDownStart < elevatorGroundMinY) return null;
+            int topDownStart = Math.min(downMaxY, (int) Math.floor(py) - 2);
+            if (topDownStart < downMinY) return null;
             Location dest = findSafeSurfaceInRange(world, loc, bx, bz,
-                    elevatorGroundMinY, topDownStart, false, false, vipRegion);
+                    downMinY, topDownStart, false, false, targetRegion);
             return dest != null ? new ElevatorResult(false, dest) : null;
         }
     }
@@ -1131,10 +1187,10 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
         dismountAndStopGliding(player);
 
         UUID uid = player.getUniqueId();
-        Location safe = (safeHint != null && !isInVipZone(safeHint)) ? safeHint.clone() : lastSafeLocations.get(uid);
+        Location safe = (safeHint != null && !isInRestrictedVipZone(safeHint)) ? safeHint.clone() : lastSafeLocations.get(uid);
         if (safe == null || safe.getWorld() == null
                 || !safe.getWorld().getName().equalsIgnoreCase(regionWorld)
-                || isInVipZone(safe)) {
+                || isInRestrictedVipZone(safe)) {
             safe = getExitLocation(player);
         }
 
@@ -1167,7 +1223,8 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
 
         double lenSq = dx * dx + dz * dz;
         if (lenSq < 0.0025 && cur.getWorld() != null) {
-            Location center = computeRegionCenter(cur.getWorld());
+            String regId = isInClubZone(cur) ? clubRegionName : regionName;
+            Location center = computeRegionCenter(cur.getWorld(), regId);
             if (center != null) {
                 dx = cur.getX() - center.getX();
                 dz = cur.getZ() - center.getZ();
@@ -1190,12 +1247,12 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
         return new Vector((dx / len) * knockbackHorizontal, knockbackVertical, (dz / len) * knockbackHorizontal);
     }
 
-    private @Nullable Location computeRegionCenter(World world) {
-        if (!Bukkit.getPluginManager().isPluginEnabled("WorldGuard")) return null;
+    private @Nullable Location computeRegionCenter(World world, String targetRegion) {
+        if (!Bukkit.getPluginManager().isPluginEnabled("WorldGuard") || targetRegion == null || targetRegion.isBlank()) return null;
         try {
             RegionManager rm = WorldGuard.getInstance().getPlatform().getRegionContainer().get(BukkitAdapter.adapt(world));
             if (rm == null) return null;
-            ProtectedRegion region = rm.getRegion(regionName);
+            ProtectedRegion region = rm.getRegion(targetRegion);
             if (region == null) return null;
             var min = region.getMinimumPoint();
             var max = region.getMaximumPoint();
@@ -1573,7 +1630,8 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
                 }
                 boolean enabled = toggleTestMode(player);
                 if (enabled) {
-                    DCMessage.sendWarning(player, "Guard Test Mode &#FFFFFFENABLED&#FDE047! Guards will now block & knock you back from &#FFFFFF" + regionName + "&#FDE047.");
+                    DCMessage.sendWarning(player, "Guard Test Mode &#FFFFFFENABLED&#FDE047! Guards will now block & knock you back from &#FFFFFF"
+                            + regionName + " &#FDE047and &#FFFFFF" + clubRegionName + "&#FDE047.");
                 } else {
                     DCMessage.sendGeneral(player, "Guard Test Mode &#FCA5A5DISABLED&#0CBF93. You now pass VIP Guards normally.");
                 }
@@ -1588,8 +1646,8 @@ public class CasinoVipService implements Listener, CommandExecutor, TabCompleter
                     return true;
                 }
                 Location loc = player.getLocation();
-                if (isInVipZone(loc)) {
-                    DCMessage.sendError(player, "Stand &#FFFFFFoutside &#FCA5A5the " + regionName + " zone before setting the exit.");
+                if (isInRestrictedVipZone(loc)) {
+                    DCMessage.sendError(player, "Stand &#FFFFFFoutside &#FCA5A5" + regionName + " and " + clubRegionName + " before setting the exit.");
                     return true;
                 }
                 exitWorld = loc.getWorld().getName();

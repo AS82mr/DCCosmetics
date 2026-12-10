@@ -71,6 +71,13 @@ public class EmperorTabHook {
             registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_active_events_header%", 500, tp -> resolveTab(tp, "active_events_header")));
             registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_active_events_line%", 500, tp -> resolveTab(tp, "active_events_line")));
             registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_emperor_fighting%", 500, tp -> resolveTab(tp, "emperor_fighting")));
+            registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_balance%", 500, tp -> resolveTabMetric(tp, "balance")));
+            registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_balance_dynamic%", 500, tp -> resolveTabMetric(tp, "balance_dynamic")));
+            registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_money_dynamic%", 500, tp -> resolveTabMetric(tp, "money_dynamic")));
+            registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_tesseract_dynamic%", 500, tp -> resolveTabMetric(tp, "tesseract_dynamic")));
+            registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_heat_dynamic%", 500, tp -> resolveTabMetric(tp, "heat_dynamic")));
+            registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_microcharges_dynamic%", 500, tp -> resolveTabMetric(tp, "microcharges_dynamic")));
+            registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_stability%", 1000, tp -> resolveTabMetric(tp, "stability")));
             registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_emperor_scale%", 500, tp -> resolveTab(tp, "emperor_scale")));
             registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_emperor_hp%", 500, tp -> resolveTab(tp, "emperor_hp")));
             registeredPlaceholders.add(pm.registerPlayerPlaceholder("%dragoncote_emperor_players%", 500, tp -> resolveTab(tp, "emperor_players")));
@@ -120,17 +127,46 @@ public class EmperorTabHook {
      * Unified placeholder resolver used by both TAB native placeholders and PlaceholderAPI (`dragoncote` / `dce`).
      * Returns null only if `key` does not match an active-event or emperor placeholder.
      */
+    private String resolveTabMetric(TabPlayer tp, String key) {
+        if (tp == null) return "";
+        Player player = org.bukkit.Bukkit.getPlayer(tp.getUniqueId());
+        if (player == null) return "";
+
+        return switch (key) {
+            case "balance" -> dc.dcessentials.core.placeholders.MetricDeltaTracker.formatCurrentBalance(player, false);
+            case "balance_dynamic", "money_dynamic" -> dc.dcessentials.core.placeholders.MetricDeltaTracker.trackCurrency(player);
+            case "tesseract_dynamic", "heat_dynamic", "microcharges_dynamic", "stability" -> {
+                dc.dccosmetics.DCCosmetics core = dc.dccosmetics.DCCosmetics.getInstance();
+                if (core == null || core.getTeleportationManager() == null) yield "";
+                dc.dcessentials.modules.teleportation.KeystoneProfile profile = core.getTeleportationManager().getProfile(player);
+                if (profile == null) yield "";
+                yield switch (key) {
+                    case "tesseract_dynamic" -> dc.dcessentials.core.placeholders.MetricDeltaTracker.trackInt(
+                            player.getUniqueId(), "tesseract", profile.getEnergy(), false);
+                    case "heat_dynamic" -> dc.dcessentials.core.placeholders.MetricDeltaTracker.trackInt(
+                            player.getUniqueId(), "heat", profile.getHeat(), true);
+                    case "microcharges_dynamic" -> dc.dcessentials.core.placeholders.MetricDeltaTracker.trackInt(
+                            player.getUniqueId(), "microcharges", profile.getMicro(), false);
+                    case "stability" -> ColorUtil.colorize(profile.getStability());
+                    default -> "";
+                };
+            }
+            default -> "";
+        };
+    }
+
     public static String resolvePlaceholder(EmperorBossManager emperor, EventManager events, Player player, String key) {
         if (player == null || key == null) return null;
 
         boolean fightingEmperor = (emperor != null && emperor.isFighting(player));
         EventManager.PersonalEvent personal = (events != null) ? events.getPersonalEvent(player) : null;
-        ServerEvent activeMini = (events != null) ? events.getActiveMiniEvent() : null;
-        boolean hasAny = fightingEmperor || personal != null || activeMini != null;
+        boolean hasAny = fightingEmperor || personal != null;
 
         return switch (key) {
             case "active_events_has" -> hasAny ? "true" : "false";
-            case "active_events_header" -> hasAny ? ColorUtil.colorize("&eᴀᴄᴛɪᴠᴇ ᴇᴠᴇɴᴛꜱ:") : "";
+            case "active_events_header" -> !hasAny
+                    ? ""
+                    : ColorUtil.colorize(fightingEmperor ? "&#EF4444ᴇᴍᴘᴇʀᴏʀ ᴇɴᴄᴏᴜɴᴛᴇʀ:" : "&eᴀᴄᴛɪᴠᴇ ᴀᴄᴛɪᴏɴ:");
             case "active_events_line" -> {
                 if (fightingEmperor) {
                     double scale = emperor.getAngerScale();
@@ -144,9 +180,6 @@ public class EmperorTabHook {
                 }
                 if (personal != null) {
                     yield ColorUtil.colorize("&f┃ &d★ &f" + personal.label());
-                }
-                if (activeMini != null) {
-                    yield ColorUtil.colorize("&f┃ &e⚔ &f" + activeMini.getTitle() + " &aActive");
                 }
                 yield "";
             }
