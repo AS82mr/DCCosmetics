@@ -222,6 +222,8 @@ public class SlumsOperationsService implements Listener {
     private @Nullable Listener bikeInteractListener;
     private final Map<UUID, Long> scannerCooldownMs = new ConcurrentHashMap<>();
     private final Set<UUID> slumsBypassAdmins = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> slumsOccupants = ConcurrentHashMap.newKeySet();
+    private final Map<String, Boolean> bikeLastRedState = new ConcurrentHashMap<>();
     private final Map<UUID, Location> lastSafeSlumsLoc = new ConcurrentHashMap<>();
     private final Map<UUID, VerifiedDoorAccess> playerDoorAccess = new ConcurrentHashMap<>();
     private final Map<UUID, Long> boundaryRecallCooldownMs = new ConcurrentHashMap<>();
@@ -658,11 +660,15 @@ public class SlumsOperationsService implements Listener {
         if (forceRebuild) {
             despawnAllShipHolograms();
         }
+        PortalLink active = worldService.getActivePortalLink();
+        String activeDoorId = active != null ? active.door().id().toLowerCase(Locale.ROOT) : "";
         syncParkedBikeSet(
                 worldService.getPortalShips(),
                 activeShipHoloIds,
                 keyShipDoorId,
-                "&#38BDF8✦ Sci-Fi Bike\n&#34D399Right-Click to Ride to Black Market",
+                "&#38BDF8✦ Active Sci-Fi Bike\n&#34D399Right-Click to Ride to Black Market",
+                "&#EF4444✖ Dormant Bay Bike\n&#FCA5A5Not Linked Tonight",
+                activeDoorId,
                 forceRebuild
         );
         syncParkedBikeSet(
@@ -670,14 +676,18 @@ public class SlumsOperationsService implements Listener {
                 activeExitHoloIds,
                 keyExitRoomId,
                 "&#38BDF8✦ Parked Sci-Fi Bike\n&#34D399Right-Click: Drive Back &8| &#94A3B8Shift: Quick Warp",
+                null,
+                null,
                 forceRebuild
         );
     }
 
     private void syncParkedBikeSet(Map<String, PortalPoint> points, Map<String, List<UUID>> registry,
-                                   NamespacedKey idKey, String holoText, boolean forceRebuild) {
+                                   NamespacedKey idKey, String activeHoloText, @Nullable String inactiveHoloText,
+                                   @Nullable String activeDoorFilter, boolean forceRebuild) {
         for (String existingKey : new ArrayList<>(registry.keySet())) {
             if (!points.containsKey(existingKey)) {
+                bikeLastRedState.remove(existingKey);
                 List<UUID> removed = registry.remove(existingKey);
                 if (removed != null) {
                     for (UUID uid : removed) {
@@ -696,6 +706,9 @@ public class SlumsOperationsService implements Listener {
             int cz = ((int) Math.floor(pt.z())) >> 4;
             if (!w.isChunkLoaded(cx, cz)) continue;
 
+            boolean isInactiveRed = activeDoorFilter != null && !activeDoorFilter.isBlank() && !activeDoorFilter.equalsIgnoreCase(key);
+            String desiredHolo = (isInactiveRed && inactiveHoloText != null) ? inactiveHoloText : activeHoloText;
+
             Location base = new Location(w, pt.x(), pt.y(), pt.z(), pt.yaw(), 0f);
             // flight_scifibike.bbmodel visible body spans Z=-28..+76 px (midpoint +24 px = 1.50 blocks tailward)
             Location bikeCenter = base.clone().subtract(horizontalUnitDir(pt.yaw()).multiply(1.50));
@@ -711,6 +724,14 @@ public class SlumsOperationsService implements Listener {
                         && bike.getLocation().distanceSquared(base) <= 0.25
                         && hit.getLocation().distanceSquared(bikeCenter) <= 0.25
                         && txt.getLocation().distanceSquared(holoLoc) <= 0.25) {
+                    Boolean prevRed = bikeLastRedState.get(key);
+                    if (prevRed == null || prevRed != isInactiveRed) {
+                        bikeLastRedState.put(key, isInactiveRed);
+                        SlumsBikeModelBridge.setBikeTint(bike, isInactiveRed);
+                        if (txt instanceof org.bukkit.entity.TextDisplay td) {
+                            td.text(ColorUtil.toComponent(desiredHolo));
+                        }
+                    }
                     continue;
                 }
             }
@@ -733,7 +754,8 @@ public class SlumsOperationsService implements Listener {
                 as.setPersistent(false);
                 as.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, key);
             });
-            SlumsBikeModelBridge.attachBikeModel(bikeStand, false);
+            SlumsBikeModelBridge.attachBikeModel(bikeStand, false, isInactiveRed);
+            bikeLastRedState.put(key, isInactiveRed);
             spawnedIds.add(bikeStand.getUniqueId());
 
             org.bukkit.entity.Interaction hitbox = w.spawn(bikeCenter, org.bukkit.entity.Interaction.class, ent -> {
@@ -746,7 +768,7 @@ public class SlumsOperationsService implements Listener {
             spawnedIds.add(hitbox.getUniqueId());
 
             org.bukkit.entity.TextDisplay label = w.spawn(holoLoc, org.bukkit.entity.TextDisplay.class, td -> {
-                td.text(ColorUtil.toComponent(holoText));
+                td.text(ColorUtil.toComponent(desiredHolo));
                 td.setBillboard(org.bukkit.entity.Display.Billboard.CENTER);
                 td.setShadowed(true);
                 td.setSeeThrough(false);
@@ -2571,16 +2593,17 @@ public class SlumsOperationsService implements Listener {
         World w = to.getWorld();
         if (w == null) return;
 
-        // 0. Sealed secret-bay boundary & last-safe Slums position tracking
+        // 0. Sealed secret-bay & out-of-Slums perimeter containment
         if (w.getName().equalsIgnoreCase(worldService.getSlumsWorldName())) {
             if (worldService.isInsideSlums(to)) {
+                slumsOccupants.add(p.getUniqueId());
                 if (!isInsideAnySecretDoorGate(to)) {
                     lastSafeSlumsLoc.put(p.getUniqueId(), to.clone());
                 }
             } else if (!isSlumsBypassActive(p)
                     && !worldService.isInsideAnyAbyssalHole(to)
                     && !isNearSpaceshipDeck(to)) {
-                String nearbyDoorId = findNearestSealedBayDoorId(to, 24.0);
+                String nearbyDoorId = findNearestSealedBayDoorId(to, 26.0);
                 if (nearbyDoorId != null) {
                     String doorKey = nearbyDoorId.toLowerCase(Locale.ROOT);
                     if (now <= openPortalDoorsUntil.getOrDefault(doorKey, 0L)) {
@@ -2591,8 +2614,17 @@ public class SlumsOperationsService implements Listener {
                         }
                         return;
                     }
+                } else if (slumsOccupants.contains(p.getUniqueId()) || worldService.isInsideSlums(event.getFrom())) {
+                    if (recallToSlums(p, "You cannot leave the Slums perimeter outside authorized exits.")) {
+                        event.setCancelled(true);
+                    }
+                    return;
                 }
+            } else if (worldService.isInsideAnyAbyssalHole(to) || isNearSpaceshipDeck(to)) {
+                slumsOccupants.remove(p.getUniqueId());
             }
+        } else {
+            slumsOccupants.remove(p.getUniqueId());
         }
 
         if (now < portalCooldownMs.getOrDefault(p.getUniqueId(), 0L)) return;
@@ -2618,15 +2650,22 @@ public class SlumsOperationsService implements Listener {
         if (p.hasMetadata("no_tpeffect") || isSlumsBypassActive(p) || activeBikeRides.containsKey(p.getUniqueId())) return;
         Location to = event.getTo();
         if (to == null || to.getWorld() == null) return;
-        if (!to.getWorld().getName().equalsIgnoreCase(worldService.getSlumsWorldName())) return;
-        if (worldService.isInsideSlums(to) || worldService.isInsideAnyAbyssalHole(to) || isNearSpaceshipDeck(to)) {
+        if (!to.getWorld().getName().equalsIgnoreCase(worldService.getSlumsWorldName())) {
+            slumsOccupants.remove(p.getUniqueId());
             return;
         }
-        String nearbyDoorId = findNearestSealedBayDoorId(to, 24.0);
+        if (worldService.isInsideSlums(to) || worldService.isInsideAnyAbyssalHole(to) || isNearSpaceshipDeck(to)) {
+            if (worldService.isInsideSlums(to)) slumsOccupants.add(p.getUniqueId());
+            else slumsOccupants.remove(p.getUniqueId());
+            return;
+        }
+        String nearbyDoorId = findNearestSealedBayDoorId(to, 26.0);
         if (nearbyDoorId != null && !isDoorAuthorizedForPlayer(p, nearbyDoorId, System.currentTimeMillis())) {
             event.setCancelled(true);
             p.playSound(p.getLocation(), Sound.BLOCK_IRON_DOOR_CLOSE, 0.7f, 0.6f);
             DCMessage.sendError(p, "Cannot warp into a sealed Syndicate shuttle bay without opening its scanner first.");
+        } else {
+            slumsOccupants.remove(p.getUniqueId());
         }
     }
 
@@ -2636,20 +2675,26 @@ public class SlumsOperationsService implements Listener {
         for (Player p : slumsWorld.getPlayers()) {
             if (!p.isOnline() || p.isDead() || isSlumsBypassActive(p) || activeBikeRides.containsKey(p.getUniqueId())) continue;
             Location loc = p.getLocation();
-            if (worldService.isInsideSlums(loc)
-                    || worldService.isInsideAnyAbyssalHole(loc)
-                    || isNearSpaceshipDeck(loc)) {
+            if (worldService.isInsideSlums(loc)) {
+                slumsOccupants.add(p.getUniqueId());
                 continue;
             }
-            String nearbyDoorId = findNearestSealedBayDoorId(loc, 24.0);
-            if (nearbyDoorId == null) continue;
-            String doorKey = nearbyDoorId.toLowerCase(Locale.ROOT);
-            if (now <= openPortalDoorsUntil.getOrDefault(doorKey, 0L)) {
-                grantVerifiedDoorAccess(p, doorKey, 45_000L, now);
+            if (worldService.isInsideAnyAbyssalHole(loc) || isNearSpaceshipDeck(loc)) {
+                slumsOccupants.remove(p.getUniqueId());
                 continue;
             }
-            if (!isDoorAuthorizedForPlayer(p, doorKey, now)) {
-                recallToSlums(p, "Sealed shuttle bay access expired — returned to " + worldService.getSlumsRegionId() + ".");
+            String nearbyDoorId = findNearestSealedBayDoorId(loc, 26.0);
+            if (nearbyDoorId != null) {
+                String doorKey = nearbyDoorId.toLowerCase(Locale.ROOT);
+                if (now <= openPortalDoorsUntil.getOrDefault(doorKey, 0L)) {
+                    grantVerifiedDoorAccess(p, doorKey, 45_000L, now);
+                    continue;
+                }
+                if (!isDoorAuthorizedForPlayer(p, doorKey, now)) {
+                    recallToSlums(p, "Sealed shuttle bay access expired — returned to " + worldService.getSlumsRegionId() + ".");
+                }
+            } else if (slumsOccupants.contains(p.getUniqueId())) {
+                recallToSlums(p, "You slipped outside the Slums perimeter — returned to " + worldService.getSlumsRegionId() + ".");
             }
         }
     }
@@ -4134,6 +4179,7 @@ public class SlumsOperationsService implements Listener {
         cancelBikeRide(uid, true);
         lastSafeSlumsLoc.remove(uid);
         playerDoorAccess.remove(uid);
+        slumsOccupants.remove(uid);
         boundaryRecallCooldownMs.remove(uid);
         ActiveContract c = activeContracts.get(uid);
         if (c != null && c.hudBar != null) event.getPlayer().hideBossBar(c.hudBar);
@@ -4157,18 +4203,18 @@ public class SlumsOperationsService implements Listener {
 
     private static int trustDiscountPct(TrustTier tier) {
         return switch (tier) {
-            case KNOWN_FACE -> 5;
-            case STREET_EAR -> 10;
-            case SYNDICATE_BLOOD -> 18;
+            case KNOWN_FACE -> 10;
+            case STREET_EAR -> 20;
+            case SYNDICATE_BLOOD -> 30;
             default -> 0;
         };
     }
 
     private static int trustRiskMitigationPct(TrustTier tier) {
         return switch (tier) {
-            case KNOWN_FACE -> 3;
-            case STREET_EAR -> 6;
-            case SYNDICATE_BLOOD -> 10;
+            case KNOWN_FACE -> 6;
+            case STREET_EAR -> 12;
+            case SYNDICATE_BLOOD -> 20;
             default -> 0;
         };
     }

@@ -414,6 +414,7 @@ public class AbyssalMachineService {
     private BukkitTask ambientTask;
     private BukkitTask animTask;
     private long lastCascadeAtMs = 0L;
+    private volatile boolean loaded = false;
 
     public AbyssalMachineService(DCCosmetics plugin, AbyssalConfig config,
                                  AbyssalInventoryStore inventoryStore, AbyssalAudioEngine audioEngine) {
@@ -443,6 +444,7 @@ public class AbyssalMachineService {
                 : (db != null ? AnchorPos.decode(db.getAbyssalStateSync("machine.anchor.transfer")) : null);
         this.realTerminalAnchor = ymlTerminal != null ? ymlTerminal
                 : (db != null ? AnchorPos.decode(db.getAbyssalStateSync("machine.anchor.real_terminal")) : null);
+        this.loaded = true;
 
         if (!machineFile.exists()) {
             save();
@@ -537,9 +539,9 @@ public class AbyssalMachineService {
 
         var db = plugin.getDatabaseManager();
         if (db != null) {
-            db.setAbyssalStateSync("machine.anchor.refiner", refinerAnchor != null ? refinerAnchor.encode() : null);
-            db.setAbyssalStateSync("machine.anchor.transfer", transferAnchor != null ? transferAnchor.encode() : null);
-            db.setAbyssalStateSync("machine.anchor.real_terminal", realTerminalAnchor != null ? realTerminalAnchor.encode() : null);
+            if (refinerAnchor != null) db.setAbyssalStateSync("machine.anchor.refiner", refinerAnchor.encode());
+            if (transferAnchor != null) db.setAbyssalStateSync("machine.anchor.transfer", transferAnchor.encode());
+            if (realTerminalAnchor != null) db.setAbyssalStateSync("machine.anchor.real_terminal", realTerminalAnchor.encode());
         }
 
         for (Map.Entry<Integer, List<int[]>> e : pillarLayers.entrySet()) {
@@ -578,12 +580,19 @@ public class AbyssalMachineService {
     }
 
     public void start() {
-        stop();
+        stopTasksAndVisuals();
         load();
         ambientTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickAnchorHalos, 20L, 14L);
     }
 
     public void stop() {
+        stopTasksAndVisuals();
+        if (loaded) {
+            save();
+        }
+    }
+
+    private void stopTasksAndVisuals() {
         if (ambientTask != null) {
             ambientTask.cancel();
             ambientTask = null;
@@ -594,7 +603,6 @@ public class AbyssalMachineService {
         }
         cleanupAnimDisplays();
         cleanupHolograms();
-        save();
     }
 
     public @Nullable Location getRefinerAnchor() { return refinerAnchor != null ? refinerAnchor.toLocation() : null; }
@@ -625,6 +633,8 @@ public class AbyssalMachineService {
     public boolean clearRefinerAnchor() {
         boolean had = this.refinerAnchor != null;
         this.refinerAnchor = null;
+        var db = plugin.getDatabaseManager();
+        if (db != null) db.setAbyssalStateSync("machine.anchor.refiner", null);
         cleanupHolograms();
         save();
         return had;
@@ -633,6 +643,8 @@ public class AbyssalMachineService {
     public boolean clearTransferAnchor() {
         boolean had = this.transferAnchor != null;
         this.transferAnchor = null;
+        var db = plugin.getDatabaseManager();
+        if (db != null) db.setAbyssalStateSync("machine.anchor.transfer", null);
         cleanupHolograms();
         save();
         return had;

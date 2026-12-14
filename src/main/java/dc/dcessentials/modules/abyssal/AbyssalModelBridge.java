@@ -58,6 +58,16 @@ public final class AbyssalModelBridge {
         return Bukkit.getPluginManager().isPluginEnabled("ModelEngine");
     }
 
+    public static boolean isCrystalModelAttached(@Nullable Entity anchor) {
+        if (anchor == null || !anchor.isValid() || !isAvailable()) return false;
+        try {
+            ModeledEntity modeled = ModelEngineAPI.getModeledEntity(anchor);
+            return modeled != null && !modeled.getModels().isEmpty();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static boolean attachCrystalModel(@Nullable Entity anchor, @Nullable String blueprintId, boolean playSpawnAnim) {
         if (anchor == null || !anchor.isValid() || blueprintId == null || blueprintId.isBlank() || !isAvailable()) {
             return false;
@@ -283,17 +293,16 @@ public final class AbyssalModelBridge {
         }
     }
 
-    private static final int CRYSTAL_RENDER_RADIUS_BLOCKS = 44;
-    private static final float CRYSTAL_VIEW_RANGE_MULT = 1.5f;
+    private static final int CRYSTAL_RENDER_RADIUS_BLOCKS = 46;
+    private static final float CRYSTAL_VIEW_RANGE_MULT = 1.6f;
 
     /**
-     * Optimizes dense cave crystals (700+ nodes) so only crystals within 44m, inside the camera's
-     * forward cone, and within the local cavern elevation render, while keeping nearby wall/ceiling
-     * crystals unclipped via a generous ignore-radius & protruding cull hitbox.
+     * Optimizes dense cave crystals (700+ nodes) so near crystals (&lt;=46m, full 3D including vertical roof/walls)
+     * render with crisp ModelEngine detail while distant crystals (&gt;46m) hand off cleanly to lightweight
+     * 1-entity LOD prisms managed by {@code AbyssalCrystalService}.
      */
     private static void configureCrystalDisplay(ModeledEntity modeled, ActiveModel active) {
         try {
-            // Mojang Display view_range is a multiplier on ~64m, NOT block distance (128.0f was 8,192 blocks!)
             active.setViewRange(CRYSTAL_VIEW_RANGE_MULT);
         } catch (Throwable ignored) {}
         try {
@@ -302,21 +311,17 @@ public final class AbyssalModelBridge {
                 base.setRenderRadius(CRYSTAL_RENDER_RADIUS_BLOCKS);
                 var data = base.getData();
                 if (data != null) {
-                    data.setCullInterval(4);
-                    data.setCullHitbox(pos -> BoundingBox.of(pos, 1.35, 1.35, 1.35));
+                    data.setCullInterval(5);
+                    data.setCullHitbox(pos -> BoundingBox.of(pos, 1.5, 1.5, 1.5));
 
                     data.setBackCull(true);
                     data.setBackCullType(CullType.CULLED);
-                    data.setBackCullIgnoreRadius(8.0);
-                    data.setBackCullAngle(-0.35);
+                    data.setBackCullIgnoreRadius(12.0);
+                    data.setBackCullAngle(-0.48);
 
-                    data.setVerticalCull(true);
-                    data.setVerticalCullType(CullType.CULLED);
-                    data.setVerticalCullDistance(28.0);
-
-                    data.setBlockedCull(true);
-                    data.setBlockedCullType(CullType.CULLED);
-                    data.setBlockedCullIgnoreRadius(18.0);
+                    // Disable vertical/blocked culling inside 46m so tall Y80 walls & Y120 roof crystals never clip prematurely
+                    data.setVerticalCull(false);
+                    data.setBlockedCull(false);
                 }
             }
         } catch (Throwable ignored) {}

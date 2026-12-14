@@ -352,14 +352,15 @@ public class StoryDialogueRouter implements Listener {
         backend.clearChoiceBubbles(player);
         NpcCharacter ch = resolveCharacter(step.getSpeakerId());
         boolean isBw = isBwWorld(player.getWorld().getName());
-        String replyText = String.join(" ", chosen.getNextDialogueLines());
+        String replyText = resolveDynamicTokens(String.join(" ", chosen.getNextDialogueLines()));
         String anchorId = resolveWorldAnchorId(player, step.getNpcAnchorId());
         var theme = ch != null ? ch.getFactionTheme() : NpcFactionTheme.REBELLION;
         if (!replyText.isBlank()) {
             backend.speakSlides(anchorId, player, SpeechBubbleRenderer.buildOverheadBubbleSlides(bubbleTheme(player, ch), replyText, isBw));
         }
 
-        String nextHint = !chosen.getFollowUpHint().isBlank() ? "&#38BDF8Next: &#BAE6FD" + chosen.getFollowUpHint() : null;
+        String nextHint = !chosen.getFollowUpHint().isBlank()
+                ? "&#38BDF8Next: &#BAE6FD" + resolveDynamicTokens(chosen.getFollowUpHint()) : null;
         NavGuidance nav = !chosen.isCompletesStep() && !step.getNextNpcId().isBlank()
                 ? buildNavGuidance(player, ch != null ? ch.getId() : null, step.getNextNpcId(), step.getWarpZoneId(),
                         nextHint != null ? nextHint : "&#38BDF8Next Contact: &#FFFFFF" + formatNpcName(step.getNextNpcId()))
@@ -516,16 +517,17 @@ public class StoryDialogueRouter implements Listener {
             boolean isBw,
             boolean isReminder
     ) {
-        String fullSpeech = String.join(" ", step.getDialogueLines());
+        String fullSpeech = resolveDynamicTokens(String.join(" ", step.getDialogueLines()));
         backend.speakSlides(anchorId, player,
                 SpeechBubbleRenderer.buildOverheadBubbleSlides(bubbleTheme(player, ch), fullSpeech, isBw));
 
         StoryPlayerState.QuestProgress qp = state.getQuest(step.getStepId());
         int prog = qp != null ? qp.getCounter(step.getActionType().name()) : 0;
+        String resolvedObj = resolveDynamicTokens(step.getObjective());
         String taskLine = step.hasPhysicalAction()
-                ? ("&#FBBF24Objective: &#FFFFFF" + step.getObjective()
+                ? ("&#FBBF24Objective: &#FFFFFF" + resolvedObj
                 + (step.getActionCount() > 1 ? " &8[&#0CBF93" + prog + "/" + step.getActionCount() + "&8]" : ""))
-                : (!step.getObjective().isBlank() ? "&#38BDF8Objective: &#BAE6FD" + step.getObjective() : null);
+                : (!resolvedObj.isBlank() ? "&#38BDF8Objective: &#BAE6FD" + resolvedObj : null);
 
         List<DialogueChoiceButton> btns = new ArrayList<>();
         for (DialogueChoiceNode node : step.getChoices()) {
@@ -816,9 +818,9 @@ public class StoryDialogueRouter implements Listener {
 
     private void playAmbientConversation(Player player, NpcCharacter ch, String anchorId, boolean isBw) {
         List<String> lines = ch.getAmbientLines();
-        String quote = !lines.isEmpty()
+        String quote = resolveDynamicTokens(!lines.isEmpty()
                 ? lines.get(ThreadLocalRandom.current().nextInt(lines.size()))
-                : (ch.getQuote() != null && !ch.getQuote().isBlank() ? ch.getQuote() : "Stay sharp, Operative.");
+                : (ch.getQuote() != null && !ch.getQuote().isBlank() ? ch.getQuote() : "Stay sharp, Operative."));
 
         backend.speakSlides(anchorId, player,
                 SpeechBubbleRenderer.buildOverheadBubbleSlides(bubbleTheme(player, ch), quote, isBw));
@@ -1268,5 +1270,20 @@ public class StoryDialogueRouter implements Listener {
         if (k.contains("under") || k.contains("black") || k.contains("casino")) return StoryPlayerState.FACTION_UNDERWORLD;
         if (k.contains("imp") || k.contains("heat") || k.contains("emp")) return StoryPlayerState.FACTION_IMPERIAL_HEAT;
         return StoryPlayerState.FACTION_REBELLION;
+    }
+
+    public static String resolveDynamicTokens(@Nullable String raw) {
+        if (raw == null || raw.isEmpty()) return raw == null ? "" : raw;
+        if (!raw.contains("%dragoncote_slums_door_count%")) return raw;
+        int count = 6;
+        try {
+            DCCosmetics inst = DCCosmetics.getInstance();
+            if (inst != null && inst.getRandomScriptsManager() != null
+                    && inst.getRandomScriptsManager().getSlumsWorldService() != null) {
+                int c = inst.getRandomScriptsManager().getSlumsWorldService().getPortalDoors().size();
+                if (c > 0) count = c;
+            }
+        } catch (Throwable ignored) {}
+        return raw.replace("%dragoncote_slums_door_count%", String.valueOf(count));
     }
 }

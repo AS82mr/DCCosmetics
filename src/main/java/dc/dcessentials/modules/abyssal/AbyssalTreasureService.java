@@ -1,6 +1,10 @@
 package dc.dcessentials.modules.abyssal;
 
+import com.ticxo.modelengine.api.ModelEngineAPI;
+import com.ticxo.modelengine.api.animation.handler.AnimationHandler;
 import com.ticxo.modelengine.api.events.BaseEntityInteractEvent;
+import com.ticxo.modelengine.api.model.ActiveModel;
+import com.ticxo.modelengine.api.model.ModeledEntity;
 import dc.dccosmetics.DCCosmetics;
 import dc.dcessentials.core.util.ColorUtil;
 import dc.dcessentials.core.util.DCMessage;
@@ -13,9 +17,12 @@ import io.lumine.mythic.core.mobs.ActiveMob;
 import net.kyori.adventure.text.Component;
 import org.bukkit.*;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -26,12 +33,16 @@ import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
 import org.jetbrains.annotations.Nullable;
+import org.joml.AxisAngle4f;
+import org.joml.Vector3f;
 
 import java.io.File;
 import java.io.IOException;
@@ -40,12 +51,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Abyssal Ground-Floor Treasure Hunting Engine ({@code metal_detector}).
+ * Curated Abyssal Ground-Floor Treasure Hunting Engine ({@code metal_detector}).
  * <p>
- * Buries hidden caches across walkable cavern floors in {@code islands / abyssal}.
- * Holding {@code Abyssal Relic Detector} guides players via directional signal chimes &amp; ActionBar radar,
- * reveals buried {@code hidden_treasure_marker} caches within 16m, and yields Abyssal shards plus rare
- * Refiner exports ({@code abyssal_alloy}, {@code core_tesseract}, {@code mnemic_core}) on excavation.
+ * Admins curate ground anchor points around the Abyssal garden/cavern floor using
+ * {@code /abyssal treasures wand}. The service keeps up to {@code active_target} (default 20)
+ * caches buried at random unused curated points; when excavated, replacements roll in immediately.
+ * Players holding {@code Abyssal Relic Detector} receive directional signal radar, reveal buried
+ * {@code hidden_treasure_marker} caches within 16m, and dig up shards plus rare Refiner exports.
  */
 public class AbyssalTreasureService implements Listener {
 
@@ -53,15 +65,22 @@ public class AbyssalTreasureService implements Listener {
     public static final int DETECTOR_CMD = 13370007;
     public static final String TAG_TREASURE_MARKER = "dce_abyssal_treasure_marker";
 
+    public record TreasureSpot(String id, String worldName, double x, double y, double z) {
+        public @Nullable Location toLocation() {
+            World w = AbyssalConfig.findWorld(worldName);
+            return w != null ? new Location(w, x, y, z) : null;
+        }
+    }
+
     private static final class ActiveCache {
-        final String id;
+        final String spotId;
         final Location groundLoc;
         boolean revealed = false;
         @Nullable UUID markerEntityUuid;
         final long createdAtMs;
 
-        ActiveCache(String id, Location groundLoc, long createdAtMs) {
-            this.id = id;
+        ActiveCache(String spotId, Location groundLoc, long createdAtMs) {
+            this.spotId = spotId;
             this.groundLoc = groundLoc;
             this.createdAtMs = createdAtMs;
         }
@@ -72,21 +91,24 @@ public class AbyssalTreasureService implements Listener {
     private final AbyssalCrystalService crystalService;
     private final AbyssalAudioEngine audioEngine;
     private final File treasureConfigFile;
-    private final File crystalsFile;
+    private final NamespacedKey wandKey;
 
     private boolean enabled = true;
-    private int maxActiveCaches = 14;
-    private int spawnIntervalSeconds = 18;
+    private int activeTarget = 20;
+    private int spawnIntervalSeconds = 10;
     private double markerRevealRadius = 16.0;
-    private double radarMaxRadius = 36.0;
+    private double radarMaxRadius = 42.0;
     private double digRadius = 4.5;
-    private double rareExportChance = 0.055; // ~5.5% rare roll for Refiner exports
+    private double rareExportChance = 0.055;
 
+    private final Map<String, TreasureSpot> savedSpots = new LinkedHashMap<>();
     private final Map<String, ActiveCache> activeCaches = new LinkedHashMap<>();
     private final Map<UUID, ActiveCache> markerToCache = new ConcurrentHashMap<>();
-    private final List<Location> floorSeedAnchors = new ArrayList<>();
     private final Map<UUID, Long> nextBeepAtMs = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastDigMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastShovelHintMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastWandActionMs = new ConcurrentHashMap<>();
+    private final Set<UUID> activeDisplayEntities = ConcurrentHashMap.newKeySet();
 
     private BukkitTask radarTask;
     private BukkitTask spawnTask;
@@ -99,7 +121,7 @@ public class AbyssalTreasureService implements Listener {
         this.crystalService = crystalService;
         this.audioEngine = audioEngine;
         this.treasureConfigFile = new File(config.getBaseDir(), "treasures.yml");
-        this.crystalsFile = new File(config.getBaseDir(), "crystals.yml");
+        this.wandKey = new NamespacedKey(plugin, "abyssal_treasure_wand");
     }
 
     public void start() {
@@ -116,60 +138,63 @@ public class AbyssalTreasureService implements Listener {
         radarTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickRadar, 20L, 5L);
 
         if (spawnTask != null) spawnTask.cancel();
-        spawnTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickSpawner, 60L, spawnIntervalSeconds * 20L);
+        spawnTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickSpawner, 40L, spawnIntervalSeconds * 20L);
     }
 
     public void load() {
         if (!treasureConfigFile.exists()) {
-            saveDefaultConfig();
+            save();
         }
         YamlConfiguration cfg = YamlConfiguration.loadConfiguration(treasureConfigFile);
         this.enabled = cfg.getBoolean("enabled", true);
-        this.maxActiveCaches = Math.max(4, Math.min(36, cfg.getInt("max_active", 14)));
-        this.spawnIntervalSeconds = Math.max(5, Math.min(120, cfg.getInt("spawn_interval_seconds", 18)));
+        this.activeTarget = Math.max(1, Math.min(80, cfg.getInt("active_target",
+                cfg.getInt("max_active", 20))));
+        this.spawnIntervalSeconds = Math.max(3, Math.min(120, cfg.getInt("spawn_interval_seconds", 10)));
         this.markerRevealRadius = Math.max(6.0, Math.min(28.0, cfg.getDouble("marker_reveal_radius", 16.0)));
-        this.radarMaxRadius = Math.max(markerRevealRadius + 4.0, Math.min(64.0, cfg.getDouble("radar_max_radius", 36.0)));
+        this.radarMaxRadius = Math.max(markerRevealRadius + 4.0, Math.min(64.0, cfg.getDouble("radar_max_radius", 42.0)));
         this.digRadius = Math.max(2.5, Math.min(7.0, cfg.getDouble("dig_radius", 4.5)));
         this.rareExportChance = Math.max(0.005, Math.min(0.35, cfg.getDouble("rare_export_chance", 0.055)));
 
-        loadFloorAnchors();
+        savedSpots.clear();
+        ConfigurationSection spotsSec = cfg.getConfigurationSection("spots");
+        if (spotsSec != null) {
+            for (String id : spotsSec.getKeys(false)) {
+                ConfigurationSection s = spotsSec.getConfigurationSection(id);
+                if (s == null) continue;
+                String worldName = s.getString("world", config.getAbyssalWorldName());
+                savedSpots.put(id.toLowerCase(Locale.ROOT), new TreasureSpot(
+                        id.toLowerCase(Locale.ROOT),
+                        worldName,
+                        s.getDouble("x"),
+                        s.getDouble("y"),
+                        s.getDouble("z")
+                ));
+            }
+        }
     }
 
-    private void saveDefaultConfig() {
+    public void save() {
         File parent = treasureConfigFile.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
         YamlConfiguration cfg = new YamlConfiguration();
         cfg.set("enabled", enabled);
-        cfg.set("max_active", maxActiveCaches);
+        cfg.set("active_target", activeTarget);
         cfg.set("spawn_interval_seconds", spawnIntervalSeconds);
         cfg.set("marker_reveal_radius", markerRevealRadius);
         cfg.set("radar_max_radius", radarMaxRadius);
         cfg.set("dig_radius", digRadius);
         cfg.set("rare_export_chance", rareExportChance);
+        for (TreasureSpot sp : savedSpots.values()) {
+            String p = "spots." + sp.id();
+            cfg.set(p + ".world", sp.worldName());
+            cfg.set(p + ".x", Math.round(sp.x() * 100.0) / 100.0);
+            cfg.set(p + ".y", Math.round(sp.y() * 100.0) / 100.0);
+            cfg.set(p + ".z", Math.round(sp.z() * 100.0) / 100.0);
+        }
         try {
             cfg.save(treasureConfigFile);
         } catch (IOException e) {
             plugin.getLogger().warning("[Abyssal][Treasure] Failed saving treasures.yml: " + e.getMessage());
-        }
-    }
-
-    private void loadFloorAnchors() {
-        floorSeedAnchors.clear();
-        if (!crystalsFile.exists()) return;
-        YamlConfiguration cfg = YamlConfiguration.loadConfiguration(crystalsFile);
-        ConfigurationSection nodesSec = cfg.getConfigurationSection("nodes");
-        if (nodesSec == null) return;
-        for (String key : nodesSec.getKeys(false)) {
-            ConfigurationSection s = nodesSec.getConfigurationSection(key);
-            if (s == null) continue;
-            if (!"FLOOR".equalsIgnoreCase(s.getString("mount", ""))) continue;
-            String worldName = s.getString("world", config.getAbyssalWorldName());
-            World world = AbyssalConfig.findWorld(worldName);
-            if (world == null) continue;
-            double x = s.getDouble("x") + 0.5;
-            double y = s.getDouble("y");
-            double z = s.getDouble("z") + 0.5;
-            floorSeedAnchors.add(new Location(world, x, y, z));
         }
     }
 
@@ -189,8 +214,92 @@ public class AbyssalTreasureService implements Listener {
         HandlerList.unregisterAll(this);
         clearAllCaches();
         cleanupStrayMarkers();
+        for (UUID displayId : activeDisplayEntities) {
+            Entity disp = Bukkit.getEntity(displayId);
+            if (disp != null && disp.isValid()) {
+                disp.remove();
+            }
+        }
+        activeDisplayEntities.clear();
         nextBeepAtMs.clear();
         lastDigMs.clear();
+        lastShovelHintMs.clear();
+        lastWandActionMs.clear();
+    }
+
+    public ItemStack createTreasureWand() {
+        ItemStack wand = new ItemStack(Material.AMETHYST_SHARD, 1);
+        ItemMeta meta = wand.getItemMeta();
+        if (meta != null) {
+            meta.displayName(ColorUtil.toItemComponent("&#FACC15&lAbyssal Treasure Spot Wand"));
+            meta.lore(List.of(
+                    ColorUtil.toItemComponent("&8Curates manual ground treasure anchor points"),
+                    Component.empty(),
+                    ColorUtil.toItemComponent("&#55FF55Right-Click Block &7Save a treasure floor spot"),
+                    ColorUtil.toItemComponent("&#EF4444Left-Click / Sneak+Click &7Remove nearest spot (&f<3.5m&7)")
+            ));
+            meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+            meta.getPersistentDataContainer().set(wandKey, PersistentDataType.BYTE, (byte) 1);
+            wand.setItemMeta(meta);
+        }
+        return wand;
+    }
+
+    public boolean isTreasureWand(@Nullable ItemStack stack) {
+        if (stack == null || stack.getType().isAir() || !stack.hasItemMeta()) return false;
+        return stack.getItemMeta().getPersistentDataContainer().has(wandKey, PersistentDataType.BYTE);
+    }
+
+    public TreasureSpot addSpot(Location loc) {
+        int nextNum = savedSpots.size() + 1;
+        String id = "spot_" + nextNum;
+        while (savedSpots.containsKey(id)) {
+            nextNum++;
+            id = "spot_" + nextNum;
+        }
+        TreasureSpot spot = new TreasureSpot(id, loc.getWorld().getName(),
+                loc.getBlockX() + 0.5, loc.getBlockY(), loc.getBlockZ() + 0.5);
+        savedSpots.put(id, spot);
+        save();
+        replenishCachesToTarget();
+        return spot;
+    }
+
+    public boolean removeSpot(String rawId) {
+        if (rawId == null || rawId.isBlank()) return false;
+        String id = rawId.trim().toLowerCase(Locale.ROOT);
+        TreasureSpot removed = savedSpots.remove(id);
+        if (removed == null) return false;
+        ActiveCache active = activeCaches.remove(id);
+        if (active != null) removeMarkerEntity(active);
+        save();
+        return true;
+    }
+
+    public @Nullable TreasureSpot removeNearestSpot(Location loc, double maxDist) {
+        if (loc == null || loc.getWorld() == null) return null;
+        TreasureSpot best = null;
+        double bestSq = maxDist * maxDist;
+        for (TreasureSpot sp : savedSpots.values()) {
+            if (!sp.worldName().equalsIgnoreCase(loc.getWorld().getName())) continue;
+            double dSq = Math.pow(sp.x() - loc.getX(), 2) + Math.pow(sp.y() - loc.getY(), 2) + Math.pow(sp.z() - loc.getZ(), 2);
+            if (dSq <= bestSq) {
+                bestSq = dSq;
+                best = sp;
+            }
+        }
+        if (best != null) {
+            removeSpot(best.id());
+        }
+        return best;
+    }
+
+    public int clearAllSpots() {
+        int count = savedSpots.size();
+        clearAllCaches();
+        savedSpots.clear();
+        save();
+        return count;
     }
 
     public int clearAllCaches() {
@@ -207,26 +316,42 @@ public class AbyssalTreasureService implements Listener {
         return activeCaches.size();
     }
 
-    public int getFloorAnchorCount() {
-        return floorSeedAnchors.size();
+    public int getSavedSpotCount() {
+        return savedSpots.size();
     }
 
-    public int spawnCachesNow(int requestedCount) {
-        int spawned = 0;
-        for (int i = 0; i < requestedCount && activeCaches.size() < maxActiveCaches; i++) {
-            if (trySpawnCache()) spawned++;
+    public int getActiveTarget() {
+        return activeTarget;
+    }
+
+    public Map<String, TreasureSpot> getSavedSpots() {
+        return Collections.unmodifiableMap(savedSpots);
+    }
+
+    public int replenishCachesToTarget() {
+        if (!enabled || savedSpots.isEmpty()) return 0;
+        int target = Math.min(activeTarget, savedSpots.size());
+        if (activeCaches.size() >= target) return 0;
+
+        List<TreasureSpot> available = new ArrayList<>();
+        for (TreasureSpot sp : savedSpots.values()) {
+            if (!activeCaches.containsKey(sp.id())) {
+                available.add(sp);
+            }
         }
-        return spawned;
-    }
+        if (available.isEmpty()) return 0;
+        Collections.shuffle(available, ThreadLocalRandom.current());
 
-    public boolean spawnCacheAt(Location loc) {
-        if (loc == null || loc.getWorld() == null) return false;
-        Location ground = snapToAbyssalFloor(loc);
-        if (ground == null) return false;
-        String id = "cache_" + UUID.randomUUID().toString().substring(0, 8);
-        ActiveCache cache = new ActiveCache(id, ground, System.currentTimeMillis());
-        activeCaches.put(id, cache);
-        return true;
+        int added = 0;
+        long now = System.currentTimeMillis();
+        for (TreasureSpot sp : available) {
+            if (activeCaches.size() >= target) break;
+            Location loc = sp.toLocation();
+            if (loc == null) continue;
+            activeCaches.put(sp.id(), new ActiveCache(sp.id(), loc, now));
+            added++;
+        }
+        return added;
     }
 
     private void cleanupStrayMarkers() {
@@ -240,119 +365,12 @@ public class AbyssalTreasureService implements Listener {
     }
 
     private void tickSpawner() {
-        if (!enabled) return;
-        World w = AbyssalConfig.findWorld(config.getAbyssalWorldName());
-        if (w == null) return;
-
-        boolean anyoneInAbyssal = false;
-        for (Player p : w.getPlayers()) {
-            if (config.isInAbyssalDimension(p)) {
-                anyoneInAbyssal = true;
-                break;
-            }
-        }
-        if (!anyoneInAbyssal) return;
-
-        // Prune caches older than 12 minutes so spots keep rotating cleanly
-        long now = System.currentTimeMillis();
-        Iterator<Map.Entry<String, ActiveCache>> it = activeCaches.entrySet().iterator();
-        while (it.hasNext()) {
-            ActiveCache c = it.next().getValue();
-            if (now - c.createdAtMs > 720_000L) {
-                removeMarkerEntity(c);
-                it.remove();
-            }
-        }
-
-        if (activeCaches.size() < maxActiveCaches) {
-            trySpawnCache();
-            if (activeCaches.size() < Math.min(6, maxActiveCaches)) {
-                trySpawnCache();
-            }
-        }
-    }
-
-    private boolean trySpawnCache() {
-        ThreadLocalRandom rng = ThreadLocalRandom.current();
-        if (!floorSeedAnchors.isEmpty()) {
-            for (int attempt = 0; attempt < 16; attempt++) {
-                Location anchor = floorSeedAnchors.get(rng.nextInt(floorSeedAnchors.size()));
-                if (anchor.getWorld() == null) continue;
-                int chunkX = anchor.getBlockX() >> 4;
-                int chunkZ = anchor.getBlockZ() >> 4;
-                if (!anchor.getWorld().isChunkLoaded(chunkX, chunkZ)) continue;
-
-                double angle = rng.nextDouble(0.0, Math.PI * 2.0);
-                double dist = rng.nextDouble(4.0, 14.0);
-                Location probe = anchor.clone().add(Math.cos(angle) * dist, 3.0, Math.sin(angle) * dist);
-                Location snapped = snapToAbyssalFloor(probe);
-                if (snapped == null || isTooCloseToExisting(snapped, 8.5)) continue;
-
-                String id = "cache_" + UUID.randomUUID().toString().substring(0, 8);
-                activeCaches.put(id, new ActiveCache(id, snapped, System.currentTimeMillis()));
-                return true;
-            }
-        }
-
-        World w = AbyssalConfig.findWorld(config.getAbyssalWorldName());
-        if (w == null) return false;
-        List<Player> abyssalPlayers = new ArrayList<>();
-        for (Player p : w.getPlayers()) {
-            if (config.isInAbyssalDimension(p)) abyssalPlayers.add(p);
-        }
-        if (abyssalPlayers.isEmpty()) return false;
-
-        Player pick = abyssalPlayers.get(rng.nextInt(abyssalPlayers.size()));
-        for (int attempt = 0; attempt < 12; attempt++) {
-            double angle = rng.nextDouble(0.0, Math.PI * 2.0);
-            double dist = rng.nextDouble(12.0, 32.0);
-            Location probe = pick.getLocation().add(Math.cos(angle) * dist, 4.0, Math.sin(angle) * dist);
-            Location snapped = snapToAbyssalFloor(probe);
-            if (snapped == null || isTooCloseToExisting(snapped, 8.5)) continue;
-
-            String id = "cache_" + UUID.randomUUID().toString().substring(0, 8);
-            activeCaches.put(id, new ActiveCache(id, snapped, System.currentTimeMillis()));
-            return true;
-        }
-        return false;
-    }
-
-    private @Nullable Location snapToAbyssalFloor(Location probe) {
-        World w = probe.getWorld();
-        if (w == null) return null;
-        int bx = probe.getBlockX();
-        int bz = probe.getBlockZ();
-        int startY = Math.min(92, Math.max(50, probe.getBlockY()));
-        for (int dy = 0; dy <= 10; dy++) {
-            int y = startY - dy;
-            if (y < 46) break;
-            Block ground = w.getBlockAt(bx, y, bz);
-            Block above1 = w.getBlockAt(bx, y + 1, bz);
-            Block above2 = w.getBlockAt(bx, y + 2, bz);
-            if (!ground.getType().isSolid() || ground.getType() == Material.BARRIER) continue;
-            if (!above1.isPassable() || above1.isLiquid()) continue;
-            if (!above2.isPassable() || above2.isLiquid()) continue;
-
-            Location surface = new Location(w, bx + 0.5, y + 1.0, bz + 0.5);
-            if (!config.isInAbyssalDimension(surface) || config.isInAbyssalMachine(surface)) continue;
-            return surface;
-        }
-        return null;
-    }
-
-    private boolean isTooCloseToExisting(Location loc, double minDist) {
-        double rSq = minDist * minDist;
-        for (ActiveCache c : activeCaches.values()) {
-            if (c.groundLoc.getWorld().equals(loc.getWorld())
-                    && c.groundLoc.distanceSquared(loc) < rSq) {
-                return true;
-            }
-        }
-        return false;
+        if (!enabled || savedSpots.isEmpty()) return;
+        replenishCachesToTarget();
     }
 
     private void tickRadar() {
-        if (!enabled || activeCaches.isEmpty()) return;
+        if (!enabled) return;
         long now = System.currentTimeMillis();
         double maxSq = radarMaxRadius * radarMaxRadius;
         double revealSq = markerRevealRadius * markerRevealRadius;
@@ -360,7 +378,31 @@ public class AbyssalTreasureService implements Listener {
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (player.getGameMode() == GameMode.SPECTATOR) continue;
             if (!config.isInAbyssalDimension(player)) continue;
+
+            // Admin Spot Wand HUD: highlight nearby curated spots with crisp particles
+            if (isTreasureWand(player.getInventory().getItemInMainHand())) {
+                Location pLoc = player.getLocation();
+                for (TreasureSpot sp : savedSpots.values()) {
+                    Location sLoc = sp.toLocation();
+                    if (sLoc == null || !sLoc.getWorld().equals(pLoc.getWorld())) continue;
+                    if (sLoc.distanceSquared(pLoc) <= 28.0 * 28.0) {
+                        boolean occupied = activeCaches.containsKey(sp.id());
+                        Particle.DustOptions opt = new Particle.DustOptions(
+                                occupied ? Color.fromRGB(85, 255, 85) : Color.fromRGB(250, 204, 21), 1.15f);
+                        player.spawnParticle(Particle.DUST, sLoc.clone().add(0, 0.55, 0), 2, 0.08, 0.12, 0.08, 0, opt);
+                    }
+                }
+                player.sendActionBar(ColorUtil.toComponent("&#FACC15✦ Treasure Wand &8• &f"
+                        + savedSpots.size() + " Saved Spots &8• &#55FF55"
+                        + activeCaches.size() + "/" + Math.min(activeTarget, savedSpots.size()) + " Active"));
+                continue;
+            }
+
             if (!isHoldingDetector(player)) continue;
+            if (activeCaches.isEmpty()) {
+                player.sendActionBar(ColorUtil.toComponent("&#94A3B8◈ Relic Sweep &8• &7No buried signal nearby"));
+                continue;
+            }
 
             Location pLoc = player.getLocation();
             ActiveCache nearest = null;
@@ -390,17 +432,17 @@ public class AbyssalTreasureService implements Listener {
             String formattedDist = String.format(Locale.US, "%.1fm", dist);
             String bar;
             if (dist <= digRadius) {
-                bar = "&#55FF55✦ CACHE LOCKED " + arrow + " &f" + formattedDist + " &8• &#FACC15Right-Click ground to excavate!";
+                bar = "&#55FF55✦ CACHE FOUND " + arrow + " &f" + formattedDist + " &8• &#FACC15Dig here with a Shovel!";
             } else if (dist <= 12.0) {
                 bar = "&#FACC15◈ Strong Signal " + arrow + " &f" + formattedDist + " &8• &#BAE6FDMarkers revealed";
-            } else if (dist <= 22.0) {
+            } else if (dist <= 24.0) {
                 bar = "&#38BDF8◈ Warm Signal " + arrow + " &f" + formattedDist;
             } else {
                 bar = "&#94A3B8◈ Faint Signal " + arrow + " &7" + formattedDist;
             }
             player.sendActionBar(ColorUtil.toComponent(bar));
 
-            long intervalMs = dist <= digRadius ? 320L : (dist <= 12.0 ? 550L : (dist <= 22.0 ? 950L : 1450L));
+            long intervalMs = dist <= digRadius ? 320L : (dist <= 12.0 ? 550L : (dist <= 24.0 ? 950L : 1450L));
             long nextBeep = nextBeepAtMs.getOrDefault(player.getUniqueId(), 0L);
             if (now >= nextBeep) {
                 nextBeepAtMs.put(player.getUniqueId(), now + intervalMs);
@@ -449,18 +491,59 @@ public class AbyssalTreasureService implements Listener {
         UUID uid = event.getPlayer().getUniqueId();
         nextBeepAtMs.remove(uid);
         lastDigMs.remove(uid);
+        lastShovelHintMs.remove(uid);
+        lastWandActionMs.remove(uid);
     }
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onPlayerInteract(PlayerInteractEvent event) {
         if (event.getHand() != EquipmentSlot.HAND) return;
         Action action = event.getAction();
+        Player player = event.getPlayer();
+
+        // Treasure Spot Wand handling for admins
+        if (isTreasureWand(player.getInventory().getItemInMainHand())) {
+            if (!player.hasPermission("dcessentials.admin") && !player.isOp()) return;
+            event.setCancelled(true);
+            long now = System.currentTimeMillis();
+            if (now - lastWandActionMs.getOrDefault(player.getUniqueId(), 0L) < 220L) return;
+            lastWandActionMs.put(player.getUniqueId(), now);
+
+            Location target = event.getClickedBlock() != null
+                    ? event.getClickedBlock().getLocation().add(0.5, 1.0, 0.5)
+                    : player.getLocation();
+
+            if (action == Action.LEFT_CLICK_BLOCK || action == Action.LEFT_CLICK_AIR || player.isSneaking()) {
+                TreasureSpot removed = removeNearestSpot(target, 3.5);
+                if (removed != null) {
+                    player.playSound(target, Sound.BLOCK_ANVIL_LAND, SoundCategory.PLAYERS, 0.6f, 1.5f);
+                    DCMessage.sendWarning(player, "Removed Treasure Spot &#FFFFFF" + removed.id()
+                            + " &#FDE047(Total saved: &#FFFFFF" + savedSpots.size() + "&#FDE047).");
+                } else {
+                    DCMessage.sendInfo(player, "No saved Treasure Spot within &#FFFFFF3.5m&#BAE6FD.");
+                }
+                return;
+            }
+
+            if (action == Action.RIGHT_CLICK_BLOCK || action == Action.RIGHT_CLICK_AIR) {
+                TreasureSpot added = addSpot(target);
+                player.playSound(target, Sound.ENTITY_EXPERIENCE_ORB_PICKUP, SoundCategory.PLAYERS, 0.85f, 1.35f);
+                DCMessage.sendGeneral(player, "Saved Treasure Spot &#FFFFFF" + added.id() + " &#0CBF93at &#38BDF8"
+                        + added.x() + ", " + added.y() + ", " + added.z()
+                        + " &#0CBF93(Saved: &#FFFFFF" + savedSpots.size()
+                        + "&#0CBF93, Active: &#FFFFFF" + activeCaches.size() + "/" + Math.min(activeTarget, savedSpots.size()) + "&#0CBF93).");
+            }
+            return;
+        }
+
         if (action != Action.RIGHT_CLICK_BLOCK && action != Action.RIGHT_CLICK_AIR && action != Action.LEFT_CLICK_BLOCK) {
             return;
         }
-        Player player = event.getPlayer();
         if (!enabled || !config.isInAbyssalDimension(player)) return;
-        if (!isDigTool(player.getInventory().getItemInMainHand()) && !isHoldingDetector(player)) return;
+        ItemStack mainHand = player.getInventory().getItemInMainHand();
+        boolean holdingShovel = isShovel(mainHand);
+        boolean holdingDetector = isMetalDetector(mainHand) || isHoldingDetector(player);
+        if (!holdingShovel && !holdingDetector) return;
 
         Location targetLoc = event.getClickedBlock() != null
                 ? event.getClickedBlock().getLocation().add(0.5, 1.0, 0.5)
@@ -468,6 +551,13 @@ public class AbyssalTreasureService implements Listener {
 
         ActiveCache found = findExcavatableCacheNear(targetLoc, player.getLocation());
         if (found == null) return;
+        if (!holdingShovel) {
+            if (action == Action.RIGHT_CLICK_BLOCK || action == Action.RIGHT_CLICK_AIR) {
+                event.setCancelled(true);
+            }
+            sendShovelRequiredHint(player, found.groundLoc);
+            return;
+        }
         if (action == Action.RIGHT_CLICK_BLOCK || action == Action.RIGHT_CLICK_AIR) {
             event.setCancelled(true);
         }
@@ -480,22 +570,31 @@ public class AbyssalTreasureService implements Listener {
         ActiveCache cache = markerToCache.get(event.getRightClicked().getUniqueId());
         if (cache == null) return;
         Player player = event.getPlayer();
-        if (!isDigTool(player.getInventory().getItemInMainHand()) && !isHoldingDetector(player)) {
-            DCMessage.sendInfo(player, "Equip an &#FFFFFFAbyssal Relic Detector &#BAE6FDor shovel to excavate this cache.");
+        event.setCancelled(true);
+        if (!isShovel(player.getInventory().getItemInMainHand())) {
+            sendShovelRequiredHint(player, cache.groundLoc);
             return;
         }
-        event.setCancelled(true);
         excavateCache(player, cache);
     }
 
     void handleModelMarkerInteract(Player player, UUID baseUuid) {
         ActiveCache cache = markerToCache.get(baseUuid);
         if (cache == null) return;
-        if (!isDigTool(player.getInventory().getItemInMainHand()) && !isHoldingDetector(player)) {
-            DCMessage.sendInfo(player, "Equip an &#FFFFFFAbyssal Relic Detector &#BAE6FDor shovel to excavate this cache.");
+        if (!isShovel(player.getInventory().getItemInMainHand())) {
+            sendShovelRequiredHint(player, cache.groundLoc);
             return;
         }
         excavateCache(player, cache);
+    }
+
+    private void sendShovelRequiredHint(Player player, Location groundLoc) {
+        long now = System.currentTimeMillis();
+        if (now - lastShovelHintMs.getOrDefault(player.getUniqueId(), 0L) < 1500L) return;
+        lastShovelHintMs.put(player.getUniqueId(), now);
+        player.playSound(groundLoc, Sound.BLOCK_SAND_HIT, SoundCategory.BLOCKS, 0.7f, 0.85f);
+        player.sendActionBar(ColorUtil.toComponent("&#FACC15✦ Treasure Found! &8• &#BAE6FDSwap to a &#FFFFFFShovel &#BAE6FDto dig it up!"));
+        DCMessage.sendInfo(player, "Buried Abyssal treasure spotted! Use any &#FFFFFFShovel &#BAE6FDto dig it up.");
     }
 
     private @Nullable ActiveCache findExcavatableCacheNear(Location clickLoc, Location playerLoc) {
@@ -503,8 +602,8 @@ public class AbyssalTreasureService implements Listener {
         ActiveCache best = null;
         double bestSq = Double.MAX_VALUE;
         for (ActiveCache c : activeCaches.values()) {
+            if (!c.revealed) continue;
             if (!c.groundLoc.getWorld().equals(playerLoc.getWorld())) continue;
-            if (!c.revealed && c.groundLoc.distanceSquared(playerLoc) > 9.0) continue;
             double dClick = c.groundLoc.distanceSquared(clickLoc);
             double dPlayer = c.groundLoc.distanceSquared(playerLoc);
             if (dClick <= clickSq && dPlayer <= (digRadius + 1.5) * (digRadius + 1.5) && dClick < bestSq) {
@@ -521,34 +620,157 @@ public class AbyssalTreasureService implements Listener {
         if (now - prev < 450L) return;
         lastDigMs.put(player.getUniqueId(), now);
 
-        if (!activeCaches.remove(cache.id, cache)) return;
+        if (!activeCaches.remove(cache.spotId, cache)) return;
         removeMarkerEntity(cache);
 
         Location chestLoc = cache.groundLoc.clone();
-        if (Bukkit.getPluginManager().isPluginEnabled("MythicMobs")) {
-            MythicBridge.spawn("hidden_treasure_chest", chestLoc);
+        Vector towardPlayer = player.getLocation().toVector().subtract(chestLoc.toVector()).setY(0);
+        if (towardPlayer.lengthSquared() > 0.01) {
+            chestLoc.setDirection(towardPlayer.normalize());
         }
+        player.swingMainHand();
 
         World w = chestLoc.getWorld();
+        Block groundBlock = chestLoc.clone().subtract(0, 0.35, 0).getBlock();
+        BlockData digData = groundBlock.getType().isSolid()
+                ? groundBlock.getBlockData()
+                : Material.SAND.createBlockData();
+
         if (w != null) {
+            w.playSound(chestLoc, Sound.ITEM_SHOVEL_FLATTEN, SoundCategory.BLOCKS, 0.9f, 0.95f);
             w.playSound(chestLoc, Sound.BLOCK_SAND_BREAK, SoundCategory.BLOCKS, 1.0f, 0.85f);
-            w.playSound(chestLoc, Sound.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 0.85f, 1.15f);
-            w.spawnParticle(Particle.HAPPY_VILLAGER, chestLoc.clone().add(0, 0.55, 0), 14, 0.45, 0.3, 0.45, 0.05);
-            w.spawnParticle(Particle.END_ROD, chestLoc.clone().add(0, 0.45, 0), 18, 0.35, 0.25, 0.35, 0.04);
+            w.spawnParticle(Particle.BLOCK, chestLoc.clone().add(0, 0.15, 0), 28, 0.32, 0.12, 0.32, 0.08, digData);
         }
 
-        grantCacheLoot(player, chestLoc);
+        Entity chestEntity = Bukkit.getPluginManager().isPluginEnabled("MythicMobs")
+                ? MythicBridge.spawn("hidden_treasure_chest", chestLoc)
+                : null;
+        ensureChestIdleAnimation(chestEntity);
+        if (chestEntity != null) {
+            Bukkit.getScheduler().runTaskLater(plugin, () -> ensureChestIdleAnimation(chestEntity), 1L);
+        }
+
+        RolledCacheLoot rolled = rollCacheLoot();
+
+        // Tick 7: ground burst & discovery chime as chest emerges from soil
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (w == null) return;
+            w.playSound(chestLoc, Sound.ENTITY_PLAYER_LEVELUP, SoundCategory.BLOCKS, 0.7f, 1.35f);
+            w.playSound(chestLoc, Sound.BLOCK_SAND_HIT, SoundCategory.BLOCKS, 0.85f, 1.0f);
+            w.spawnParticle(Particle.BLOCK, chestLoc.clone().add(0, 0.25, 0), 18, 0.28, 0.15, 0.28, 0.06, digData);
+        }, 7L);
+
+        // Tick 18: chest lid pops open -> float & spin glowing preview reward upward above chest
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (w == null || !player.isOnline()) {
+                deliverCacheLoot(player, chestLoc, rolled);
+                return;
+            }
+            w.playSound(chestLoc, Sound.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 0.9f, 1.12f);
+            w.playSound(chestLoc, Sound.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.BLOCKS, 0.95f, 1.4f);
+            w.spawnParticle(Particle.HAPPY_VILLAGER, chestLoc.clone().add(0, 0.6, 0), 14, 0.38, 0.25, 0.38, 0.04);
+            w.spawnParticle(Particle.END_ROD, chestLoc.clone().add(0, 0.55, 0), 16, 0.28, 0.22, 0.28, 0.04);
+
+            ItemDisplay popDisplay = spawnLootPopDisplay(w, chestLoc, rolled.previewItem, rolled.glowColor);
+
+            BukkitTask spinTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
+                int step = 0;
+                @Override
+                public void run() {
+                    if (popDisplay == null || !popDisplay.isValid() || step >= 6) return;
+                    step++;
+                    w.spawnParticle(Particle.END_ROD, chestLoc.clone().add(0, 1.15, 0), 2, 0.18, 0.12, 0.18, 0.01);
+                }
+            }, 4L, 4L);
+
+            // Tick +26 (total ~44 ticks / 2.2s): pop visual dissolves & actual loot lands in inventory / protected drop
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                spinTask.cancel();
+                if (popDisplay != null) {
+                    activeDisplayEntities.remove(popDisplay.getUniqueId());
+                    if (popDisplay.isValid()) {
+                        Location dispLoc = popDisplay.getLocation().clone().add(0, 0.95, 0);
+                        w.spawnParticle(Particle.CLOUD, dispLoc, 10, 0.18, 0.18, 0.18, 0.03);
+                        w.spawnParticle(Particle.END_ROD, dispLoc, 12, 0.22, 0.22, 0.22, 0.05);
+                        popDisplay.remove();
+                    }
+                }
+                deliverCacheLoot(player, chestLoc, rolled);
+            }, 26L);
+        }, 18L);
+
+        // Roll a replacement at another unused curated anchor so active_target stays topped up
+        Bukkit.getScheduler().runTaskLater(plugin, this::replenishCachesToTarget, 40L);
     }
 
-    private void grantCacheLoot(Player player, Location chestLoc) {
+    private void ensureChestIdleAnimation(@Nullable Entity chestEntity) {
+        if (chestEntity == null || !chestEntity.isValid()) return;
+        if (!Bukkit.getPluginManager().isPluginEnabled("ModelEngine")) return;
+        try {
+            ModeledEntity modeled = ModelEngineAPI.getModeledEntity(chestEntity);
+            if (modeled == null) return;
+            ActiveModel am = modeled.getModel("hidden_treasure_chest").orElse(null);
+            if (am == null) return;
+            AnimationHandler ah = am.getAnimationHandler();
+            if (ah == null) return;
+            ah.playAnimation("idle", 0.0, 0.0, 1.0, true);
+        } catch (Throwable ignored) {}
+    }
+
+    private @Nullable ItemDisplay spawnLootPopDisplay(World world, Location chestLoc, ItemStack preview, Color glowColor) {
+        if (preview == null || preview.getType().isAir()) return null;
+        Location base = chestLoc.clone().add(0, 0.42, 0);
+        base.setPitch(0f);
+        ItemDisplay display = world.spawn(base, ItemDisplay.class, d -> {
+            d.setItemStack(preview);
+            d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.GROUND);
+            d.setBillboard(Display.Billboard.VERTICAL);
+            d.setPersistent(false);
+            d.setGlowing(true);
+            d.setGlowColorOverride(glowColor);
+            d.setBrightness(new Display.Brightness(15, 15));
+            d.setViewRange(36f);
+            d.setTransformation(new Transformation(
+                    new Vector3f(0f, 0f, 0f),
+                    new AxisAngle4f(0f, 0f, 1f, 0f),
+                    new Vector3f(0.18f, 0.18f, 0.18f),
+                    new AxisAngle4f(0f, 0f, 1f, 0f)
+            ));
+        });
+        activeDisplayEntities.add(display.getUniqueId());
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!display.isValid()) return;
+            display.setInterpolationDelay(0);
+            display.setInterpolationDuration(18);
+            display.setTransformation(new Transformation(
+                    new Vector3f(0f, 0.92f, 0f),
+                    new AxisAngle4f((float) Math.PI, 0f, 1f, 0f),
+                    new Vector3f(0.85f, 0.85f, 0.85f),
+                    new AxisAngle4f(0f, 0f, 1f, 0f)
+            ));
+        }, 1L);
+        return display;
+    }
+
+    private record RolledCacheLoot(
+            List<ItemStack> drops,
+            List<String> summaryParts,
+            ItemStack previewItem,
+            Color glowColor,
+            @Nullable String rareColor,
+            @Nullable String rareLabel
+    ) {}
+
+    private RolledCacheLoot rollCacheLoot() {
         ThreadLocalRandom rng = ThreadLocalRandom.current();
         ItemModule mod = plugin.getItemModule();
         ItemRegistry registry = mod != null ? mod.getItemRegistry() : null;
-        Location dropLoc = chestLoc.clone().add(0, 0.85, 0);
 
+        List<ItemStack> drops = new ArrayList<>();
         List<String> summaryParts = new ArrayList<>();
+        ItemStack bestPreview = new ItemStack(Material.AMETHYST_SHARD, 1);
+        Color glow = Color.fromRGB(85, 255, 85);
 
-        // Always yield 1-2 Abyssal crystal shard rolls
         int shardRolls = rng.nextDouble() < 0.45 ? 2 : 1;
         for (int i = 0; i < shardRolls; i++) {
             AbyssalCrystalService.CrystalType type = rollCrystalType(rng);
@@ -556,42 +778,67 @@ public class AbyssalTreasureService implements Listener {
             int qty = 1 + (rng.nextDouble() < 0.35 ? 1 : 0);
             ItemStack shard = buildCrystalShard(registry, type, grade, qty);
             if (shard != null) {
-                DropOwnershipService.deliverOrDropExclusive(player, dropLoc, shard);
+                drops.add(shard);
                 summaryParts.add(grade.getColorHex() + qty + "x " + type.label + " Shard");
+                bestPreview = shard.clone();
+                bestPreview.setAmount(1);
+                glow = switch (grade) {
+                    case PRISTINE -> Color.fromRGB(255, 85, 85);
+                    case PURE -> Color.fromRGB(255, 215, 0);
+                    case REFINED -> Color.fromRGB(138, 0, 255);
+                    case STANDARD -> Color.fromRGB(0, 152, 255);
+                    default -> Color.fromRGB(85, 255, 85);
+                };
             }
         }
 
-        // Rare Refiner Export roll: abyssal_alloy / core_tesseract / mnemic_core
-        boolean rareHit = rng.nextDouble() < rareExportChance;
-        if (rareHit && registry != null) {
+        String rareColor = null;
+        String rareLabel = null;
+        if (rng.nextDouble() < rareExportChance && registry != null) {
             int subRoll = rng.nextInt(100);
             String exportId;
-            String exportColor;
-            String exportLabel;
             if (subRoll < 70) {
                 exportId = "abyssal_alloy";
-                exportColor = "&#0098FF";
-                exportLabel = "Abyssal Alloy";
+                rareColor = "&#0098FF";
+                rareLabel = "Abyssal Alloy";
+                glow = Color.fromRGB(0, 152, 255);
             } else if (subRoll < 94) {
                 exportId = "core_tesseract";
-                exportColor = "&#FFD700";
-                exportLabel = "Core Tesseract";
+                rareColor = "&#FFD700";
+                rareLabel = "Core Tesseract";
+                glow = Color.fromRGB(255, 215, 0);
             } else {
                 exportId = "mnemic_core";
-                exportColor = "&#FF5555";
-                exportLabel = "Mnemic Core";
+                rareColor = "&#FF5555";
+                rareLabel = "Mnemic Core";
+                glow = Color.fromRGB(255, 85, 85);
             }
             ItemStack exportStack = registry.createItemStack(exportId, 1);
             if (exportStack != null && !exportStack.getType().isAir()) {
-                DropOwnershipService.deliverOrDropExclusive(player, dropLoc, exportStack);
-                player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, SoundCategory.PLAYERS, 0.85f, 1.25f);
-                DCMessage.sendGeneral(player, "Rare Abyssal Cache! Unearthed " + exportColor + exportLabel
-                        + " &#0CBF93(" + String.join("&#0CBF93, ", summaryParts) + "&#0CBF93).");
-                return;
+                drops.add(exportStack);
+                bestPreview = exportStack.clone();
+            } else {
+                rareColor = null;
+                rareLabel = null;
             }
         }
+        return new RolledCacheLoot(drops, summaryParts, bestPreview, glow, rareColor, rareLabel);
+    }
 
-        DCMessage.sendInfo(player, "Excavated buried Abyssal cache: " + String.join("&#BAE6FD, ", summaryParts) + "&#BAE6FD.");
+    private void deliverCacheLoot(Player player, Location chestLoc, RolledCacheLoot rolled) {
+        Location dropLoc = chestLoc.clone().add(0, 0.85, 0);
+        for (ItemStack item : rolled.drops()) {
+            DropOwnershipService.deliverOrDropExclusive(player, dropLoc, item);
+        }
+        if (!player.isOnline()) return;
+
+        if (rolled.rareLabel() != null && rolled.rareColor() != null) {
+            player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, SoundCategory.PLAYERS, 0.85f, 1.25f);
+            DCMessage.sendGeneral(player, "Rare Abyssal Cache! Unearthed " + rolled.rareColor() + rolled.rareLabel()
+                    + " &#0CBF93(" + String.join("&#0CBF93, ", rolled.summaryParts()) + "&#0CBF93).");
+        } else {
+            DCMessage.sendInfo(player, "Excavated buried Abyssal cache: " + String.join("&#BAE6FD, ", rolled.summaryParts()) + "&#BAE6FD.");
+        }
     }
 
     private static AbyssalCrystalService.CrystalType rollCrystalType(ThreadLocalRandom rng) {
@@ -646,9 +893,8 @@ public class AbyssalTreasureService implements Listener {
         return item.getType() == Material.INK_SAC && meta.hasCustomModelData() && meta.getCustomModelData() == DETECTOR_CMD;
     }
 
-    private static boolean isDigTool(@Nullable ItemStack item) {
+    private static boolean isShovel(@Nullable ItemStack item) {
         if (item == null || item.getType().isAir()) return false;
-        if (isMetalDetector(item)) return true;
         return item.getType().name().endsWith("_SHOVEL");
     }
 

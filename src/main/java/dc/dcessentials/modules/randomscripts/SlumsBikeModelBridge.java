@@ -39,6 +39,10 @@ public final class SlumsBikeModelBridge {
     }
 
     public static boolean attachBikeModel(@Nullable Entity anchor, boolean forActiveFlight) {
+        return attachBikeModel(anchor, forActiveFlight, false);
+    }
+
+    public static boolean attachBikeModel(@Nullable Entity anchor, boolean forActiveFlight, boolean inactiveRed) {
         if (anchor == null || !anchor.isValid() || !isAvailable()) return false;
         try {
             ModeledEntity modeled = ModelEngineAPI.getOrCreateModeledEntity(anchor);
@@ -57,6 +61,9 @@ public final class SlumsBikeModelBridge {
             model.setCanHurt(false);
             model.setLockPitch(false);
             model.setLockYaw(false);
+            model.setDefaultTint(inactiveRed
+                    ? org.bukkit.Color.fromRGB(255, 65, 65)
+                    : org.bukkit.Color.WHITE);
 
             var anim = model.getAnimationHandler();
             if (anim != null) {
@@ -71,6 +78,19 @@ public final class SlumsBikeModelBridge {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    public static void setBikeTint(@Nullable Entity anchor, boolean inactiveRed) {
+        if (anchor == null || !anchor.isValid() || !isAvailable()) return;
+        try {
+            ModeledEntity modeled = ModelEngineAPI.getModeledEntity(anchor);
+            if (modeled == null) return;
+            ActiveModel model = modeled.getModel(BIKE_BLUEPRINT_ID).orElse(null);
+            if (model == null) return;
+            model.setDefaultTint(inactiveRed
+                    ? org.bukkit.Color.fromRGB(255, 65, 65)
+                    : org.bukkit.Color.WHITE);
+        } catch (Throwable ignored) {}
     }
 
     private static void configureLongRangeVisibility(ModeledEntity modeled) {

@@ -27,6 +27,7 @@ public class RandomScriptsManager {
     private PortAiService portAiService;
     private HighlandsWildlifeService highlandsWildlifeService;
     private WorldSplashListener worldSplashListener;
+    private ShipThrusterService shipThrusterService;
 
     public RandomScriptsManager(DCCosmetics plugin) {
         this.plugin = plugin;
@@ -80,6 +81,9 @@ public class RandomScriptsManager {
 
         this.worldSplashListener = new WorldSplashListener(plugin);
         this.worldSplashListener.init();
+
+        this.shipThrusterService = new ShipThrusterService(plugin);
+        this.shipThrusterService.init();
     }
 
     public void loadConfigs() {
@@ -99,6 +103,7 @@ public class RandomScriptsManager {
     }
 
     public void shutdown() {
+        if (shipThrusterService != null) shipThrusterService.shutdown();
         if (worldSplashListener != null) worldSplashListener.shutdown();
         if (highlandsWildlifeService != null) highlandsWildlifeService.shutdown();
         if (portAiService != null) portAiService.shutdown();

@@ -247,7 +247,7 @@ public class DossierGUI implements CommandExecutor, TabCompleter, Listener {
                     List.of(
                             " ",
                             nextStep != null ? "&7┃ Step: &f" + nextStep.getTitle() : "&aAll Acts Complete",
-                            nextStep != null ? "&7┃ Task: &#FDE68A" + nextStep.getObjective() : "&7Explore Sunken Town Mirrors (/warp abyssal)"
+                            nextStep != null ? "&7┃ Task: &#FDE68A" + dc.dcessentials.modules.npc.StoryDialogueRouter.resolveDynamicTokens(nextStep.getObjective()) : "&7Explore Sunken Town Mirrors (/warp abyssal)"
                     ),
                     false
             ));
@@ -316,7 +316,7 @@ public class DossierGUI implements CommandExecutor, TabCompleter, Listener {
                     lore.add("&7┃ District: &" + arc.getFaction().getPrimaryHex() + arc.getDistrict().getFullTitle());
                     lore.add("&7┃ Completion: " + (allDone ? "&#0CBF93✔ " : "&#FACC15") + done + " / " + total + " Steps");
                     lore.add(" ");
-                    for (String w : wrapText(arc.getSummary(), 36)) lore.add("&7" + w);
+                    for (String w : wrapText(dc.dcessentials.modules.npc.StoryDialogueRouter.resolveDynamicTokens(arc.getSummary()), 36)) lore.add("&7" + w);
                     lore.add(" ");
                     lore.add("&#38BDF8Click to inspect chapters!");
 
@@ -356,11 +356,11 @@ public class DossierGUI implements CommandExecutor, TabCompleter, Listener {
                 lore.add(" ");
                 lore.add("&7┃ Contact: &f" + (ch != null ? ch.getShortName() : step.getSpeakerId()));
                 if (!step.getObjective().isBlank()) {
-                    lore.add("&7┃ Task: &#FDE68A" + step.getObjective());
+                    lore.add("&7┃ Task: &#FDE68A" + dc.dcessentials.modules.npc.StoryDialogueRouter.resolveDynamicTokens(step.getObjective()));
                 }
                 if (!step.getHintNote().isBlank()) {
                     lore.add(" ");
-                    for (String w : wrapText(step.getHintNote(), 36)) lore.add("&7" + w);
+                    for (String w : wrapText(dc.dcessentials.modules.npc.StoryDialogueRouter.resolveDynamicTokens(step.getHintNote()), 36)) lore.add("&7" + w);
                 }
                 if (active || avail) {
                     lore.add(" ");

@@ -266,6 +266,7 @@ public class AbyssalCrystalService {
 
     private final Map<String, SavedCrystalNode> savedNodes = new ConcurrentHashMap<>();
     private final Map<String, UUID> activeBlockOwners = new ConcurrentHashMap<>();
+    private final Map<String, UUID> lodDisplays = new ConcurrentHashMap<>();
     private final Map<String, AnomalySpot> anomalySpots = new LinkedHashMap<>();
     private final Map<UUID, ActiveCrystalState> crystalStates = new ConcurrentHashMap<>();
     private final Map<String, ActiveAnomalyInstance> activeAnomalies = new ConcurrentHashMap<>();
@@ -331,6 +332,7 @@ public class AbyssalCrystalService {
     public void load() {
         savedNodes.clear();
         activeBlockOwners.clear();
+        despawnAllLodDisplays();
         anomalySpots.clear();
         dirty = false;
 
@@ -886,6 +888,7 @@ public class AbyssalCrystalService {
         }
         miningSessions.clear();
         clearAllCrystalBossBars();
+        despawnAllLodDisplays();
         restoreAllShatteredCrystals();
         despawnAllAnomalies();
         save();
@@ -1231,6 +1234,7 @@ public class AbyssalCrystalService {
         }
         savedNodes.clear();
         activeBlockOwners.clear();
+        despawnAllLodDisplays();
 
         for (ActiveAnomalyInstance inst : new ArrayList<>(activeAnomalies.values())) {
             Entity ent = Bukkit.getEntity(inst.entityUuid);
@@ -1263,7 +1267,10 @@ public class AbyssalCrystalService {
         World w = Bukkit.getWorld(config.getAbyssalWorldName());
         if (w != null) {
             for (Entity ent : new ArrayList<>(w.getEntities())) {
-                if (ent instanceof ArmorStand as) {
+                if (ent instanceof org.bukkit.entity.BlockDisplay bd && bd.getScoreboardTags().contains("dce_abyssal_crystal_lod")) {
+                    bd.remove();
+                    removedDisplays++;
+                } else if (ent instanceof ArmorStand as) {
                     if (config.isInAbyssalDimension(as.getLocation()) && isAnyCrystalOrOrphanStand(as)) {
                         clearedBarriers += clearNearbyBarriers(as.getLocation(), 2);
                         clearedBarriers += clearNearbyBarriers(as.getEyeLocation(), 2);
@@ -1967,6 +1974,7 @@ public class AbyssalCrystalService {
         }
         if (!state.type.legacyFurniture) {
             AbyssalModelBridge.detachCrystalModel(stand);
+            removeLodDisplayForBlockKey(stand.getPersistentDataContainer().get(CRYSTAL_BLOCK_KEY, PersistentDataType.STRING));
         }
 
         state.clearedBarrierBlocks.clear();
@@ -2087,6 +2095,8 @@ public class AbyssalCrystalService {
         if (!activeAnomalies.isEmpty()) {
             pulseMnemicWispGuides();
         }
+
+        syncCrystalLodVisibility();
 
         periodicSaveTick++;
         if (periodicSaveTick >= 180) {
@@ -2230,6 +2240,151 @@ public class AbyssalCrystalService {
             }
         }
         crystalStates.clear();
+    }
+
+    private static final double CRYSTAL_LOD_NEAR_SQ = 43.0 * 43.0;
+    private static final double CRYSTAL_ME_ATTACH_SQ = 48.0 * 48.0;
+    private static final double CRYSTAL_ME_DETACH_SQ = 58.0 * 58.0;
+
+    private void syncCrystalLodVisibility() {
+        World w = Bukkit.getWorld(config.getAbyssalWorldName());
+        if (w == null) return;
+
+        List<Player> viewers = new ArrayList<>();
+        for (Player p : w.getPlayers()) {
+            if (config.isInAbyssalDimension(p)) {
+                viewers.add(p);
+            }
+        }
+        if (viewers.isEmpty()) {
+            // Unload ModelEngine bone entities and LOD prisms when nobody is inside Abyssal
+            if (!lodDisplays.isEmpty()) despawnAllLodDisplays();
+            for (UUID ownerUuid : activeBlockOwners.values()) {
+                Entity ent = Bukkit.getEntity(ownerUuid);
+                if (ent instanceof ArmorStand as && AbyssalModelBridge.isCrystalModelAttached(as)) {
+                    AbyssalModelBridge.detachCrystalModel(as);
+                }
+            }
+            return;
+        }
+
+        for (SavedCrystalNode node : savedNodes.values()) {
+            if (node.type == CrystalType.UMBRITE || node.type.legacyFurniture) continue;
+            Block b = node.toBlock();
+            if (b == null || !b.getChunk().isLoaded()) continue;
+
+            UUID ownerUuid = activeBlockOwners.get(node.blockKey);
+            Entity ownerEnt = ownerUuid != null ? Bukkit.getEntity(ownerUuid) : null;
+            if (!(ownerEnt instanceof ArmorStand as) || !as.isValid()) {
+                removeLodDisplayForBlockKey(node.blockKey);
+                continue;
+            }
+            ActiveCrystalState st = crystalStates.get(as.getUniqueId());
+            if (st != null && st.stage >= 3) {
+                removeLodDisplayForBlockKey(node.blockKey);
+                continue;
+            }
+
+            double minDistSq = Double.MAX_VALUE;
+            double nx = node.x + 0.5, ny = node.y + 0.5, nz = node.z + 0.5;
+            for (Player p : viewers) {
+                Location pl = p.getLocation();
+                double dSq = (pl.getX() - nx) * (pl.getX() - nx)
+                        + (pl.getY() - ny) * (pl.getY() - ny)
+                        + (pl.getZ() - nz) * (pl.getZ() - nz);
+                if (dSq < minDistSq) minDistSq = dSq;
+            }
+
+            boolean attached = AbyssalModelBridge.isCrystalModelAttached(as);
+            if (!attached && minDistSq <= CRYSTAL_ME_ATTACH_SQ) {
+                AbyssalModelBridge.attachCrystalModel(as, node.modelId, false);
+            } else if (attached && minDistSq > CRYSTAL_ME_DETACH_SQ) {
+                AbyssalModelBridge.detachCrystalModel(as);
+            }
+
+            org.bukkit.entity.BlockDisplay lod = ensureLodDisplay(w, node);
+            if (lod == null) continue;
+            for (Player p : viewers) {
+                Location pl = p.getLocation();
+                double dSq = (pl.getX() - nx) * (pl.getX() - nx)
+                        + (pl.getY() - ny) * (pl.getY() - ny)
+                        + (pl.getZ() - nz) * (pl.getZ() - nz);
+                if (dSq <= CRYSTAL_LOD_NEAR_SQ) {
+                    if (p.canSee(lod)) p.hideEntity(plugin, lod);
+                } else {
+                    if (!p.canSee(lod)) p.showEntity(plugin, lod);
+                }
+            }
+        }
+    }
+
+    private @Nullable org.bukkit.entity.BlockDisplay ensureLodDisplay(World w, SavedCrystalNode node) {
+        UUID existingUid = lodDisplays.get(node.blockKey);
+        if (existingUid != null) {
+            Entity e = Bukkit.getEntity(existingUid);
+            if (e instanceof org.bukkit.entity.BlockDisplay bd && bd.isValid()) {
+                return bd;
+            }
+        }
+        Material mat = switch (node.type) {
+            case CARMINE -> Material.REDSTONE_BLOCK;
+            case VIRIDIAN -> Material.EMERALD_BLOCK;
+            case MUSHROOM -> Material.LIGHT_BLUE_CONCRETE;
+            case ZIRCON -> Material.QUARTZ_BLOCK;
+            case CERULITE -> Material.LAPIS_BLOCK;
+            case UMBRITE -> Material.AMETHYST_BLOCK;
+        };
+        Location spawnLoc = new Location(w, node.x + 0.5, node.y + 0.5, node.z + 0.5, node.yaw, 0f);
+        String mount = node.mountTag != null ? node.mountTag.toUpperCase(Locale.ROOT) : "FLOOR";
+        Vector3f scale = switch (mount) {
+            case "ROOF", "FLOOR" -> new Vector3f(0.46f, 1.15f, 0.46f);
+            default -> new Vector3f(0.44f, 0.44f, 1.05f);
+        };
+        Vector3f translation = switch (mount) {
+            case "ROOF" -> new Vector3f(-0.23f, -1.05f, -0.23f);
+            case "FLOOR" -> new Vector3f(-0.23f, -0.10f, -0.23f);
+            default -> new Vector3f(-0.22f, -0.22f, -0.05f);
+        };
+        Quaternionf rot = mount.equals("WALL")
+                ? new Quaternionf().rotateY((float) Math.toRadians(-node.yaw))
+                : new Quaternionf();
+
+        org.bukkit.entity.BlockDisplay bd = w.spawn(spawnLoc, org.bukkit.entity.BlockDisplay.class, disp -> {
+            disp.setBlock(mat.createBlockData());
+            disp.setBrightness(new Display.Brightness(15, 15));
+            disp.setViewRange(4.0f);
+            disp.setShadowRadius(0f);
+            disp.setPersistent(false);
+            disp.addScoreboardTag("dce_abyssal_crystal_lod");
+            disp.setTransformation(new Transformation(translation, rot, scale, new Quaternionf()));
+        });
+        lodDisplays.put(node.blockKey, bd.getUniqueId());
+        return bd;
+    }
+
+    private void removeLodDisplayForBlockKey(@Nullable String blockKey) {
+        if (blockKey == null) return;
+        UUID uid = lodDisplays.remove(blockKey);
+        if (uid != null) {
+            Entity e = Bukkit.getEntity(uid);
+            if (e != null && e.isValid()) e.remove();
+        }
+    }
+
+    private void despawnAllLodDisplays() {
+        for (UUID uid : lodDisplays.values()) {
+            Entity e = Bukkit.getEntity(uid);
+            if (e != null && e.isValid()) e.remove();
+        }
+        lodDisplays.clear();
+        World w = Bukkit.getWorld(config.getAbyssalWorldName());
+        if (w != null) {
+            for (Entity e : w.getEntitiesByClass(org.bukkit.entity.BlockDisplay.class)) {
+                if (e.getScoreboardTags().contains("dce_abyssal_crystal_lod")) {
+                    e.remove();
+                }
+            }
+        }
     }
 
     private void despawnAllAnomalies() {

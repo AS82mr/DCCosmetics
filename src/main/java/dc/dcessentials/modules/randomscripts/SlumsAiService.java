@@ -21,6 +21,7 @@ import net.citizensnpcs.api.npc.NPC;
 import net.citizensnpcs.trait.LookClose;
 import net.citizensnpcs.trait.SkinTrait;
 import org.bukkit.*;
+import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -36,6 +37,7 @@ import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
 import org.jetbrains.annotations.NotNull;
@@ -134,6 +136,36 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
             "&#94A3B8Someone peeled off half the Syndicate ink from this wall.",
             "&#CBD5E1Only rust and dead screens left down here."
     );
+    private static final List<String> LINES_POI_TRASH = List.of(
+            "&#94A3B8Half a rusted coil and soggy wrappers... nothing to pawn.",
+            "&#CBD5E1Alley mice stripped these bins clean before sunrise.",
+            "&#94A3B8If you hear metal clinking inside a dumpster, leave it be."
+    );
+    private static final List<String> LINES_POI_BARREL = List.of(
+            "&#FDE047Biohazard seal's blistering... don't kick that drum.",
+            "&#94A3B8Sump runoff eats straight through cheap boots.",
+            "&#CBD5E1Yellow drums leak worse every time the pumps rattle."
+    );
+    private static final List<String> LINES_POI_TOXIC = List.of(
+            "&#A3E635Don't dip a toe in that slime—it'll melt straight to bone.",
+            "&#FDE047Sulfur bubbles again... something deep below just shifted.",
+            "&#94A3B8Even the hungriest mice won't drink out of that pool."
+    );
+    private static final List<String> LINES_POI_PIPE = List.of(
+            "&#CBD5E1Waxed copper grates rattle whenever the Black Market shifts.",
+            "&#94A3B8Listen to those ducts hiss—steam's building under the deck.",
+            "&#BAE6FDWhole donut runs on patched copper mains and stolen power."
+    );
+    private static final List<String> LINES_POI_PIZZA = List.of(
+            "&#FDE047Cold pizza crusts... watch the mice swarm this corner soon.",
+            "&#CBD5E1Somebody from Upper Plaza actually threw out a whole pie?"
+    );
+    private static final List<String> LINES_AFTER_PATROL = List.of(
+            "&#FDE047Crimson boots finally cleared the exit door... breathe easy.",
+            "&#FCA5A5Did you see them drag one of ours out behind the gate?",
+            "&#BAE6FDCoast is clear for now—get back to the alleys.",
+            "&#CBD5E1Every sweep gets tighter. Keep your head down."
+    );
     private static final List<String> LINES_PANIC = List.of(
             "&#EF4444&lBoots on the lane! Get inside!",
             "&#FCA5A5Imperial sweep! Bunker down, quick!",
@@ -145,18 +177,20 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
             "&#EF4444Keep your heads down, Undercity."
     );
     private static final List<String> LINES_COMMONER_CHAT = List.of(
-            "Keep your voice down near the grating—the patrol schedules shift every few minutes.",
+            "Keep your voice down near the grates—only one hidden door links to Room 1 at a time.",
             "Treehouse ladders up to Y138 are the only clean breath left in this district.",
-            "If you carry Kouroush ore from the sump pits, keep your pockets zipped tight.",
-            "Beggars remember every coin and every crust of bread you spare."
+            "Seen alley mice snatching Aged Swiss Wedges and dropping Black Market door leads.",
+            "The dormant bays turn red as soon as the signal shifts—don't waste time on dead doors.",
+            "Earn Street Trust with beggars and smugglers—Syndicate Blood gets steep discounts and free intel."
     );
 
     private static final List<String> LINES_SOCIAL_GOSSIP = List.of(
             "&#BAE6FDHeard Crimson patrols doubled near the lower arch...",
-            "&#FDE047Keep your credits off the main lane tonight.",
+            "&#FDE047Alley mice practically run the secret vents around those pizza boxes.",
             "&#CBD5E1Mushroom bridge up at Y138 is clear if boots show up.",
-            "&#94A3B8Smuggler shifted the backroom frequency again—stay sharp.",
-            "&#BAE6FDGot any spare scraps? Campfire's dying down."
+            "&#94A3B8Smuggler shifted the backroom frequency again—watch which bike turns red.",
+            "&#BAE6FDHigher Street Trust cuts Smuggler prices down to something fair.",
+            "&#CBD5E1Sulfur vents by the biohazard drums were smoking all morning."
     );
 
     public enum ActorRole { BEGGAR, COMMONER, DCNPC }
@@ -245,6 +279,8 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
     private long nextPairReleaseMs = 0L;
     private long emergeStartMs = 0L;
     private double marchTotalDistTraveled = 0.0;
+    private @Nullable Vector smoothedMarchForward;
+    private final Map<UUID, Float> guardSmoothedYaw = new ConcurrentHashMap<>();
     private boolean hazardsPurgedOnce = false;
 
     // Dynamic Mid-March Bunker Raid state
@@ -257,6 +293,13 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
     private @Nullable Vector raidStagingForward;
     private @Nullable Vector raidStagingSide;
     private @Nullable String raidSnitchActorId;
+    private @Nullable String capturedPrisonerActorId;
+    private long lastMarchEndedAtMs = 0L;
+    private long lastLeadNavMs = 0L;
+    private long lastWingNavMs = 0L;
+    private @Nullable Location lastLeadNavDest;
+    private @Nullable Location lastWingNavDest;
+    private @Nullable Vector exitDoorForward;
     private long raidSubPhaseEndsAtMs = 0L;
     private long raidSubPhaseStartMs = 0L;
     private int raidPunishBeat = 0;
@@ -712,12 +755,33 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
             } catch (Throwable ignored) {}
         }
         marchGuards.clear();
+        if (capturedPrisonerActorId != null) {
+            SlumsActor pris = actors.remove(capturedPrisonerActorId);
+            if (pris != null) {
+                if (pris.npc != null && pris.npc.isSpawned() && pris.npc.getEntity() != null) {
+                    setNpcGravity(pris.npc.getEntity(), true);
+                    setNpcPose(pris.npc.getEntity(), Pose.STANDING, false);
+                }
+                unseatCleanly(pris);
+                releasePoi(pris);
+                releaseBunker(pris);
+                if (pris.nameplateDisplay != null && pris.nameplateDisplay.isValid()) {
+                    try { pris.nameplateDisplay.remove(); } catch (Throwable ignored) {}
+                }
+                if (pris.npc != null && !pris.isStoryline) {
+                    try { pris.npc.destroy(); } catch (Throwable ignored) {}
+                }
+            }
+        }
         SlumsWorldService.closeDoorGate(worldService.getMarchBarracksDoor());
         SlumsWorldService.closeDoorGate(worldService.getMarchExitDoor());
         marchPhase = MarchPhase.IDLE;
+        lastMarchEndedAtMs = System.currentTimeMillis();
         marchSegIdx = 0;
         marchSegProgress = 0.0;
         marchTotalDistTraveled = 0.0;
+        smoothedMarchForward = null;
+        guardSmoothedYaw.clear();
         emergePairIdx = 0;
         marchBootTick = 0;
         resetRaidState();
@@ -735,6 +799,12 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
         raidStagingForward = null;
         raidStagingSide = null;
         raidSnitchActorId = null;
+        capturedPrisonerActorId = null;
+        lastLeadNavMs = 0L;
+        lastWingNavMs = 0L;
+        lastLeadNavDest = null;
+        lastWingNavDest = null;
+        exitDoorForward = null;
         raidSubPhaseEndsAtMs = 0L;
         raidSubPhaseStartMs = 0L;
         raidPunishBeat = 0;
@@ -773,6 +843,8 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
         marchSegIdx = 0;
         marchSegProgress = 0.0;
         marchTotalDistTraveled = 0.0;
+        smoothedMarchForward = null;
+        guardSmoothedYaw.clear();
         emergePairIdx = 0;
         marchBootTick = 0;
         emergeStartMs = now;
@@ -837,6 +909,8 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
             if (now >= marchPhaseEndsAtMs) {
                 marchPhase = MarchPhase.MARCHING;
                 marchPhaseEndsAtMs = now + 150_000L;
+                smoothedMarchForward = initFwd.clone();
+                marchTotalDistTraveled = 0.0;
                 planMarchBunkerRaid(w, route);
                 w.playSound(lineupAnchor, Sound.ENTITY_IRON_GOLEM_ATTACK, 0.7f, 0.65f);
             }
@@ -864,54 +938,62 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
                 stopMarch("Completed march");
                 return;
             }
-            Location exitTarget = new Location(w, exitDoor.centerX(), exitDoor.centerY(), exitDoor.centerZ())
-                    .add(initFwd.clone().multiply(1.5));
-            alignFormationToAnchor(w, exitTarget, initFwd, initSide, 1.0f, false, 99.0);
+            Vector fwd = exitDoorForward != null ? exitDoorForward : initFwd;
+            if (smoothedMarchForward == null) smoothedMarchForward = fwd.clone();
+            smoothedMarchForward = rotateVectorHorizToward(smoothedMarchForward, fwd, 0.095);
+            Vector effFwd = smoothedMarchForward.clone();
+            Vector exitSide = new Vector(effFwd.getZ(), 0, -effFwd.getX()).normalize();
+
+            double exitGroundY = resolveMarchGroundY(w, exitDoor.centerX(), exitDoor.centerY(), exitDoor.centerZ());
+            // Target 7 blocks past exit threshold so even rear row (-4.65m) steps smoothly inside the 2x3 doorway
+            Location exitAnchor = new Location(w, exitDoor.centerX(), exitGroundY, exitDoor.centerZ())
+                    .add(effFwd.clone().multiply(7.0));
+            exitAnchor.setY(resolveMarchGroundY(w, exitAnchor.getX(), exitGroundY, exitAnchor.getZ()));
+            alignFormationToAnchor(w, exitAnchor, effFwd, exitSide, (float) (patrolSpeed * 1.15), false, 99.0);
+            escortCapturedPrisoner(w, exitAnchor, effFwd, (float) (patrolSpeed * 1.15), now);
+
+            boolean allPast = true;
+            for (NPC g : marchGuards) {
+                if (g == null || !g.isSpawned() || g.getEntity() == null) continue;
+                Location cur = g.getEntity().getLocation();
+                double dot = (cur.getX() - exitDoor.centerX()) * effFwd.getX() + (cur.getZ() - exitDoor.centerZ()) * effFwd.getZ();
+                if (dot < 1.55) {
+                    allPast = false;
+                    break;
+                }
+            }
+            if (allPast) {
+                stopMarch("Completed march");
+            }
             return;
         }
 
-        // Smooth 20Hz military step along polyline segments
-        if (marchSegIdx >= route.size() - 1 || marchGuards.isEmpty()) {
+        // Smooth C¹ corner-filleted 20Hz military step along polyline
+        if (marchGuards.isEmpty() || route.size() < 2) {
             finishOrEnterExitDoor(w, now);
             return;
         }
 
-        MarchPoint a = route.get(marchSegIdx);
-        MarchPoint b = route.get(marchSegIdx + 1);
-        double dx = b.x() - a.x();
-        double dy = b.y() - a.y();
-        double dz = b.z() - a.z();
-        double segLen = Math.max(0.5, Math.sqrt(dx * dx + dy * dy + dz * dz));
-
         double stepBlocks = 0.105 * patrolSpeed; // crisp synchronized ~2.1 blocks/sec @ 20Hz
         marchTotalDistTraveled += stepBlocks;
-        marchSegProgress += stepBlocks / segLen;
-        while (marchSegProgress >= 1.0 && marchSegIdx < route.size() - 1) {
-            marchSegProgress -= 1.0;
-            marchSegIdx++;
-            if (marchSegIdx >= route.size() - 1) {
-                finishOrEnterExitDoor(w, now);
-                return;
-            }
-            a = route.get(marchSegIdx);
-            b = route.get(marchSegIdx + 1);
-            dx = b.x() - a.x();
-            dy = b.y() - a.y();
-            dz = b.z() - a.z();
-            segLen = Math.max(0.5, Math.sqrt(dx * dx + dy * dy + dz * dz));
+        MarchCurveSample sample = sampleSmoothMarchCurve(w, route, marchTotalDistTraveled);
+        if (sample == null) {
+            finishOrEnterExitDoor(w, now);
+            return;
         }
 
-        Location anchor = new Location(w,
-                a.x() + dx * marchSegProgress,
-                a.y() + dy * marchSegProgress,
-                a.z() + dz * marchSegProgress);
-        Vector forward = new Vector(dx, 0, dz);
-        if (forward.lengthSquared() < 0.01) forward = new Vector(0, 0, 1);
-        forward.normalize();
+        if (smoothedMarchForward == null) {
+            smoothedMarchForward = sample.tangent().clone();
+        } else {
+            smoothedMarchForward = rotateVectorHorizToward(smoothedMarchForward, sample.tangent(), 0.09);
+        }
+        Vector forward = smoothedMarchForward.clone();
         Vector side = new Vector(forward.getZ(), 0, -forward.getX()).normalize();
+        Location anchor = sample.anchor();
 
         // Advance out in single horizontal line (--------), then peel pair-by-pair mid-walk into 2x4 (-- / -- / -- / --)
         alignFormationToAnchor(w, anchor, forward, side, (float) (patrolSpeed * 1.05), false, marchTotalDistTraveled);
+        escortCapturedPrisoner(w, anchor, forward, (float) (patrolSpeed * 1.10), now);
 
         if (raidPlannedThisMarch && !raidCompletedThisMarch && raidTargetBunker != null
                 && marchTotalDistTraveled >= raidTriggerDist) {
@@ -1012,17 +1094,26 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
         Location slot = anchor.clone()
                 .add(forward.clone().multiply(backOffset))
                 .add(side.clone().multiply(latOffset));
-        slot.setY(NpcNavHelper.findWalkableY(w, slot.getBlockX(), slot.getBlockY(), slot.getBlockZ(), 2));
-        // If wide line edge clips a side wall, pull inward toward squad axis safely
-        if (Math.abs(latOffset) > 0.85 && slot.clone().add(0, 1.0, 0).getBlock().getType().isSolid()) {
-            for (double factor = 0.72; factor >= 0.2; factor -= 0.25) {
-                Location pulled = anchor.clone()
-                        .add(forward.clone().multiply(backOffset))
-                        .add(side.clone().multiply(latOffset * factor));
-                pulled.setY(NpcNavHelper.findWalkableY(w, pulled.getBlockX(), pulled.getBlockY(), pulled.getBlockZ(), 2));
-                if (!pulled.clone().add(0, 1.0, 0).getBlock().getType().isSolid()) {
-                    slot = pulled;
-                    break;
+        double anchorFloorY = resolveMarchGroundY(w, anchor.getX(), anchor.getY(), anchor.getZ());
+        double slotY = resolveMarchGroundY(w, slot.getX(), anchorFloorY, slot.getZ());
+        slot.setY(slotY);
+
+        // Obstacle-safe lateral compression & slight step dodge so wing guards never ride fences/banners or float mid-air
+        if (hasGuardBodyObstruction(w, slot.getX(), slotY, slot.getZ()) || Math.abs(slotY - anchorFloorY) > 1.05) {
+            double[] latFactors = {0.75, 0.50, 0.25, 0.0};
+            double[] backTweaks = {0.0, 0.38, -0.38};
+            outerSearch:
+            for (double bt : backTweaks) {
+                for (double lf : latFactors) {
+                    Location cand = anchor.clone()
+                            .add(forward.clone().multiply(backOffset + bt))
+                            .add(side.clone().multiply(latOffset * lf));
+                    double cy = resolveMarchGroundY(w, cand.getX(), anchorFloorY, cand.getZ());
+                    if (Math.abs(cy - anchorFloorY) <= 1.05 && !hasGuardBodyObstruction(w, cand.getX(), cy, cand.getZ())) {
+                        cand.setY(cy);
+                        slot = cand;
+                        break outerSearch;
+                    }
                 }
             }
         }
@@ -1034,8 +1125,20 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
         DoorGate exitDoor = worldService.getMarchExitDoor();
         if (exitDoor != null) {
             SlumsWorldService.openDoorGate(exitDoor);
+            List<MarchPoint> route = worldService.getMarchRoute();
+            Vector dir = null;
+            if (route.size() >= 2) {
+                MarchPoint last = route.get(route.size() - 1);
+                dir = new Vector(exitDoor.centerX() - last.x(), 0, exitDoor.centerZ() - last.z());
+            }
+            if (dir == null || dir.lengthSquared() < 0.04) {
+                double rad = Math.toRadians(exitDoor.exitYaw());
+                dir = new Vector(-Math.sin(rad), 0, Math.cos(rad));
+            }
+            if (dir.lengthSquared() < 0.01) dir = new Vector(0, 0, 1);
+            this.exitDoorForward = dir.normalize();
             marchPhase = MarchPhase.EXITING_DOOR;
-            marchPhaseEndsAtMs = now + 2600L;
+            marchPhaseEndsAtMs = now + 8500L;
         } else {
             stopMarch("Completed march");
         }
@@ -1051,29 +1154,241 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
         for (int i = Math.max(0, startIdx); i < hi; i++) {
             NPC g = marchGuards.get(i);
             if (g == null || !g.isSpawned() || g.getEntity() == null) continue;
-            Location slot = computeGuardFormationSlot(w, i, anchor, forward, side, distTraveled);
+            // Prevent Citizens pathfinding from fighting kinematic formation control or jumping onto obstacles
+            if (g.getNavigator().isNavigating()) {
+                g.getNavigator().cancelNavigation();
+            }
 
+            Location slot = computeGuardFormationSlot(w, i, anchor, forward, side, distTraveled);
             Entity ent = g.getEntity();
             Location cur = ent.getLocation();
-            double distSq = Math.pow(slot.getX() - cur.getX(), 2) + Math.pow(slot.getZ() - cur.getZ(), 2);
 
-            if (snapHold && distSq < 0.22) {
-                g.getNavigator().cancelNavigation();
-                ent.setVelocity(new Vector(0, 0, 0));
-                ent.setRotation(slot.getYaw(), 0f);
-            } else if (distSq > 2.4 * 2.4) {
-                NpcNavHelper.stepBriskToward(g, slot, 0.28);
-                ent.setRotation(slot.getYaw(), 0f);
+            float targetYaw = slot.getYaw();
+            float prevYaw = guardSmoothedYaw.getOrDefault(ent.getUniqueId(), cur.getYaw());
+            float smoothYaw = stepAngleDeg(prevYaw, targetYaw, snapHold ? 15f : 11.5f);
+            guardSmoothedYaw.put(ent.getUniqueId(), smoothYaw);
+
+            double dx = slot.getX() - cur.getX();
+            double dz = slot.getZ() - cur.getZ();
+            double distSq = dx * dx + dz * dz;
+            double dy = slot.getY() - cur.getY();
+
+            if (distSq > 3.2 * 3.2) {
+                NpcNavHelper.stepBriskToward(g, slot, 0.34);
+                ent.setRotation(smoothYaw, 0f);
+                continue;
+            }
+
+            if (snapHold && distSq < 0.035 && Math.abs(dy) < 0.15) {
+                ent.setVelocity(new Vector(0, Math.min(0, Math.max(-0.15, dy * 0.4)), 0));
+                ent.setRotation(smoothYaw, 0f);
+                continue;
+            }
+
+            // Smooth horizontal glide toward exact formation slot
+            double gain = snapHold ? 0.36 : 0.44;
+            double maxHoriz = Math.max(0.18, Math.min(0.28, 0.22 * Math.max(0.85, navSpeed)));
+            double vx = Math.max(-maxHoriz, Math.min(maxHoriz, dx * gain));
+            double vz = Math.max(-maxHoriz, Math.min(maxHoriz, dz * gain));
+
+            // Strict floor-hugging Y steering (eliminates floating mid-air & crate-hopping)
+            double vy;
+            if (dy < -0.75 && isAirColumnBelow(w, cur)) {
+                Location snapDown = cur.clone();
+                snapDown.setY(slot.getY());
+                snapDown.setYaw(smoothYaw);
+                snapDown.setPitch(0f);
+                g.teleport(snapDown, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
+                vy = 0.0;
+            } else if (dy < -0.10) {
+                vy = Math.max(-0.34, Math.min(-0.08, dy * 0.55));
+            } else if (dy > 0.56 && dy <= 1.15 && Math.abs(ent.getVelocity().getY()) < 0.08) {
+                // Controlled single-block step-up without overshooting
+                vy = 0.36;
+            } else if (dy > 0.05) {
+                vy = Math.min(0.24, dy * 0.65);
             } else {
-                Location leadTarget = slot.clone().add(forward.clone().multiply(snapHold ? 0.15 : 0.85));
-                leadTarget.setY(slot.getY());
-                NpcNavHelper.navigateSegmented(g, leadTarget, navSpeed);
-                double vx = Math.max(-0.20, Math.min(0.20, (slot.getX() - cur.getX()) * 0.36));
-                double vz = Math.max(-0.20, Math.min(0.20, (slot.getZ() - cur.getZ()) * 0.36));
-                ent.setVelocity(new Vector(vx, ent.getVelocity().getY(), vz));
-                ent.setRotation(slot.getYaw(), 0f);
+                vy = dy * 0.35;
+            }
+
+            ent.setVelocity(new Vector(vx, vy, vz));
+            ent.setRotation(smoothYaw, 0f);
+        }
+    }
+
+    private record MarchCurveSample(Location anchor, Vector tangent) {}
+
+    private @Nullable MarchCurveSample sampleSmoothMarchCurve(World w, List<MarchPoint> route, double distAlong) {
+        int n = route.size();
+        if (n < 2) return null;
+
+        double[] cum = new double[n];
+        for (int i = 1; i < n; i++) {
+            MarchPoint p0 = route.get(i - 1);
+            MarchPoint p1 = route.get(i);
+            cum[i] = cum[i - 1] + Math.max(0.5, Math.sqrt(
+                    Math.pow(p1.x() - p0.x(), 2) + Math.pow(p1.y() - p0.y(), 2) + Math.pow(p1.z() - p0.z(), 2)));
+        }
+        double total = cum[n - 1];
+        if (distAlong >= total) return null;
+        double d = Math.max(0.0, distAlong);
+
+        int seg = 0;
+        while (seg < n - 2 && d > cum[seg + 1]) {
+            seg++;
+        }
+        double d0 = cum[seg];
+        double d1 = cum[seg + 1];
+        double segLen = Math.max(0.5, d1 - d0);
+        double sFromStart = d - d0;
+        double sToEnd = d1 - d;
+
+        MarchPoint aPt = route.get(seg);
+        MarchPoint bPt = route.get(seg + 1);
+
+        double rIn = (seg > 0) ? Math.min(2.6, Math.min(cum[seg] - cum[seg - 1], segLen) * 0.42) : 0.0;
+        double rOut = (seg + 1 < n - 1) ? Math.min(2.6, Math.min(segLen, cum[seg + 2] - cum[seg + 1]) * 0.42) : 0.0;
+
+        if (rIn > 0.25 && sFromStart < rIn) {
+            return evalCornerBezier(w, route.get(seg - 1), aPt, bPt, rIn, 0.5 + 0.5 * (sFromStart / rIn));
+        }
+        if (rOut > 0.25 && sToEnd < rOut) {
+            return evalCornerBezier(w, aPt, bPt, route.get(seg + 2), rOut, 0.5 * (1.0 - (sToEnd / rOut)));
+        }
+
+        double t = Math.max(0.0, Math.min(1.0, sFromStart / segLen));
+        double ax = aPt.x() + (bPt.x() - aPt.x()) * t;
+        double ay = aPt.y() + (bPt.y() - aPt.y()) * t;
+        double az = aPt.z() + (bPt.z() - aPt.z()) * t;
+        Vector tan = new Vector(bPt.x() - aPt.x(), 0, bPt.z() - aPt.z());
+        if (tan.lengthSquared() < 1e-4) tan = new Vector(0, 0, 1);
+        return new MarchCurveSample(new Location(w, ax, ay, az), tan.normalize());
+    }
+
+    private static MarchCurveSample evalCornerBezier(World w, MarchPoint pPrev, MarchPoint pCorner, MarchPoint pNext,
+                                                     double radius, double u) {
+        Vector inDir = new Vector(pCorner.x() - pPrev.x(), pCorner.y() - pPrev.y(), pCorner.z() - pPrev.z());
+        Vector outDir = new Vector(pNext.x() - pCorner.x(), pNext.y() - pCorner.y(), pNext.z() - pCorner.z());
+        if (inDir.lengthSquared() < 1e-4) inDir = new Vector(0, 0, 1);
+        else inDir.normalize();
+        if (outDir.lengthSquared() < 1e-4) outDir = inDir.clone();
+        else outDir.normalize();
+
+        Vector cVec = new Vector(pCorner.x(), pCorner.y(), pCorner.z());
+        Vector aVec = cVec.clone().subtract(inDir.clone().multiply(radius));
+        Vector bVec = cVec.clone().add(outDir.clone().multiply(radius));
+
+        double om = 1.0 - u;
+        double px = om * om * aVec.getX() + 2.0 * om * u * cVec.getX() + u * u * bVec.getX();
+        double py = om * om * aVec.getY() + 2.0 * om * u * cVec.getY() + u * u * bVec.getY();
+        double pz = om * om * aVec.getZ() + 2.0 * om * u * cVec.getZ() + u * u * bVec.getZ();
+
+        double tx = 2.0 * om * (cVec.getX() - aVec.getX()) + 2.0 * u * (bVec.getX() - cVec.getX());
+        double tz = 2.0 * om * (cVec.getZ() - aVec.getZ()) + 2.0 * u * (bVec.getZ() - cVec.getZ());
+        Vector tan = new Vector(tx, 0, tz);
+        if (tan.lengthSquared() < 1e-4) tan = new Vector(outDir.getX(), 0, outDir.getZ());
+        if (tan.lengthSquared() < 1e-4) tan = new Vector(0, 0, 1);
+        return new MarchCurveSample(new Location(w, px, py, pz), tan.normalize());
+    }
+
+    private static Vector rotateVectorHorizToward(Vector cur, Vector target, double maxRad) {
+        Vector a = new Vector(cur.getX(), 0, cur.getZ());
+        Vector b = new Vector(target.getX(), 0, target.getZ());
+        if (b.lengthSquared() < 1e-4) return a.lengthSquared() > 1e-4 ? a.normalize() : new Vector(0, 0, 1);
+        b.normalize();
+        if (a.lengthSquared() < 1e-4) return b;
+        a.normalize();
+        double curAng = Math.atan2(a.getZ(), a.getX());
+        double tgtAng = Math.atan2(b.getZ(), b.getX());
+        double diff = tgtAng - curAng;
+        while (diff > Math.PI) diff -= 2.0 * Math.PI;
+        while (diff < -Math.PI) diff += 2.0 * Math.PI;
+        double step = Math.max(-maxRad, Math.min(maxRad, diff));
+        double next = curAng + step;
+        return new Vector(Math.cos(next), 0, Math.sin(next)).normalize();
+    }
+
+    private static float stepAngleDeg(float current, float target, float maxDeg) {
+        float diff = ((target - current + 540f) % 360f) - 180f;
+        float clamped = Math.max(-maxDeg, Math.min(maxDeg, diff));
+        return current + clamped;
+    }
+
+    private static double resolveMarchGroundY(World w, double x, double refY, double z) {
+        if (w == null) return refY;
+        int bx = (int) Math.floor(x);
+        int bz = (int) Math.floor(z);
+        int centerBy = (int) Math.round(refY);
+        double bestY = Double.NaN;
+        double bestDiff = Double.MAX_VALUE;
+
+        for (int by = centerBy + 1; by >= centerBy - 2; by--) {
+            Block floor = w.getBlockAt(bx, by - 1, bz);
+            if (!isValidMarchFloorBlock(floor)) continue;
+            Block feet = w.getBlockAt(bx, by, bz);
+            Block head = w.getBlockAt(bx, by + 1, bz);
+            if (isBlockingMarchBodyBlock(feet) || isBlockingMarchBodyBlock(head)) continue;
+
+            double topY = by;
+            Collection<BoundingBox> boxes = floor.getCollisionShape().getBoundingBoxes();
+            if (!boxes.isEmpty()) {
+                double maxLocal = 0.0;
+                for (BoundingBox bb : boxes) {
+                    if (bb.getMaxY() > maxLocal) maxLocal = bb.getMaxY();
+                }
+                topY = (by - 1) + maxLocal;
+            }
+            if (topY < refY - 1.35 || topY > refY + 0.95) continue;
+            double diff = Math.abs(topY - refY);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                bestY = topY;
             }
         }
+        return Double.isNaN(bestY) ? refY : bestY;
+    }
+
+    private static boolean isValidMarchFloorBlock(Block block) {
+        if (block == null || block.isPassable()) return false;
+        Material m = block.getType();
+        if (!m.isSolid() || m == Material.BARRIER || m == Material.STRUCTURE_VOID) return false;
+        String name = m.name();
+        if (name.contains("FENCE") || name.contains("WALL") || name.contains("BANNER")
+                || name.contains("LEAVES") || name.contains("TRAPDOOR") || name.contains("DOOR")
+                || name.contains("GLASS_PANE") || name.contains("IRON_BARS") || name.contains("LADDER")
+                || name.contains("CARPET") || name.contains("LANTERN") || name.contains("TORCH")
+                || name.contains("CANDLE") || name.contains("CAULDRON") || name.contains("CHEST")
+                || name.contains("BARREL") || name.contains("CAMPFIRE")) {
+            return false;
+        }
+        return !block.getCollisionShape().getBoundingBoxes().isEmpty();
+    }
+
+    private static boolean isBlockingMarchBodyBlock(Block block) {
+        if (block == null || block.isEmpty() || block.isPassable()) return false;
+        Material m = block.getType();
+        if (!m.isSolid()) return false;
+        String name = m.name();
+        if (name.contains("BANNER") || name.contains("SIGN") || name.contains("CARPET")
+                || name.contains("TORCH") || name.contains("CANDLE") || name.contains("FLOWER")) {
+            return false;
+        }
+        return !block.getCollisionShape().getBoundingBoxes().isEmpty();
+    }
+
+    private static boolean hasGuardBodyObstruction(World w, double x, double groundY, double z) {
+        int bx = (int) Math.floor(x);
+        int bz = (int) Math.floor(z);
+        int baseY = (int) Math.floor(groundY + 0.25);
+        return isBlockingMarchBodyBlock(w.getBlockAt(bx, baseY, bz))
+                || isBlockingMarchBodyBlock(w.getBlockAt(bx, baseY + 1, bz));
+    }
+
+    private static boolean isAirColumnBelow(World w, Location cur) {
+        int bx = cur.getBlockX();
+        int bz = cur.getBlockZ();
+        int yFeet = (int) Math.floor(cur.getY() - 0.15);
+        return !isValidMarchFloorBlock(w.getBlockAt(bx, yFeet, bz));
     }
 
     // =========================================================================
@@ -1279,6 +1594,124 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
         return best;
     }
 
+    private void driveRaidGuardNav(NPC guard, Location goal, float speed, long now, boolean isLead) {
+        if (guard == null || !guard.isSpawned() || guard.getEntity() == null || goal == null) return;
+        long lastAt = isLead ? lastLeadNavMs : lastWingNavMs;
+        Location prevDest = isLead ? lastLeadNavDest : lastWingNavDest;
+        boolean goalMoved = prevDest == null || !prevDest.getWorld().equals(goal.getWorld())
+                || prevDest.distanceSquared(goal) > 1.25 * 1.25;
+        if (!guard.getNavigator().isNavigating() || goalMoved || (now - lastAt >= 420L)) {
+            if (isLead) {
+                lastLeadNavMs = now;
+                lastLeadNavDest = goal.clone();
+            } else {
+                lastWingNavMs = now;
+                lastWingNavDest = goal.clone();
+            }
+            NpcNavHelper.navigateSegmented(guard, goal, speed);
+        }
+    }
+
+    private void escortCapturedPrisoner(World w, Location anchor, Vector forward, float speed, long now) {
+        if (capturedPrisonerActorId == null) return;
+        SlumsActor pris = actors.get(capturedPrisonerActorId);
+        if (pris == null || pris.npc == null || !pris.npc.isSpawned() || pris.npc.getEntity() == null) return;
+        Entity ent = pris.npc.getEntity();
+        if (pris.npc.getNavigator().isNavigating()) {
+            pris.npc.getNavigator().cancelNavigation();
+        }
+        setNpcSneaking(ent, false);
+        setNpcGravity(ent, false);
+        setNpcPose(ent, Pose.SWIMMING, true);
+        ent.setFallDistance(0f);
+
+        // Compute horizontal carry center directly over the shoulders of the central 2x2 guards (rows 1 & 2 -> indices 2..5)
+        double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+        int carriers = 0;
+        if (marchPhase == MarchPhase.RAID_REGROUP && marchGuards.size() >= 2) {
+            for (int idx = 0; idx < 2; idx++) {
+                NPC g = marchGuards.get(idx);
+                if (g != null && g.isSpawned() && g.getEntity() != null) {
+                    Location gl = g.getEntity().getLocation();
+                    sumX += gl.getX();
+                    sumY += gl.getY();
+                    sumZ += gl.getZ();
+                    carriers++;
+                }
+            }
+        } else if (marchGuards.size() >= 6) {
+            for (int idx = 2; idx <= 5; idx++) {
+                NPC g = marchGuards.get(idx);
+                if (g != null && g.isSpawned() && g.getEntity() != null) {
+                    Location gl = g.getEntity().getLocation();
+                    sumX += gl.getX();
+                    sumY += gl.getY();
+                    sumZ += gl.getZ();
+                    carriers++;
+                }
+            }
+        }
+
+        double carryX, baseFloorY, carryZ;
+        if (carriers > 0) {
+            carryX = sumX / carriers;
+            baseFloorY = sumY / carriers;
+            carryZ = sumZ / carriers;
+        } else {
+            Location center = anchor.clone().add(forward.clone().multiply(-2.325));
+            carryX = center.getX();
+            baseFloorY = resolveMarchGroundY(w, carryX, anchor.getY(), center.getZ());
+            carryZ = center.getZ();
+        }
+
+        double bob = 0.032 * Math.sin(marchBootTick * 0.45);
+        double idealCarryY = baseFloorY + 1.52 + bob;
+        double safeCarryY = clampToCeilingClearance(w, carryX, baseFloorY, carryZ, idealCarryY);
+
+        Location carryLoc = new Location(w, carryX, safeCarryY, carryZ);
+        carryLoc.setDirection(forward);
+
+        double distSq = ent.getLocation().distanceSquared(carryLoc);
+        if (distSq > 2.2 * 2.2) {
+            pris.npc.teleport(carryLoc, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
+            ent.setVelocity(new Vector(0, 0, 0));
+        } else {
+            Vector vel = carryLoc.toVector().subtract(ent.getLocation().toVector()).multiply(0.58);
+            double len = vel.length();
+            if (len > 0.48) vel.multiply(0.48 / len);
+            ent.setVelocity(vel);
+        }
+        ent.setRotation(carryLoc.getYaw(), 0f);
+    }
+
+    private static double clampToCeilingClearance(World w, double x, double floorY, double z, double desiredY) {
+        int bx = (int) Math.floor(x);
+        int bz = (int) Math.floor(z);
+        int startCheck = (int) Math.floor(floorY) + 2;
+        int endCheck = (int) Math.floor(floorY) + 4;
+        for (int by = startCheck; by <= endCheck; by++) {
+            Block b = w.getBlockAt(bx, by, bz);
+            if (isBlockingMarchBodyBlock(b)) {
+                return Math.min(desiredY, by - 0.62);
+            }
+        }
+        return desiredY;
+    }
+
+    private static void setNpcPose(Entity ent, Pose pose, boolean fixed) {
+        if (ent instanceof Player p) {
+            try {
+                if (p.getPose() != pose) p.setPose(pose, fixed);
+            } catch (Throwable ignored) {}
+        } else if (ent instanceof LivingEntity le) {
+            try {
+                if (pose == Pose.SWIMMING) le.setSwimming(true);
+                else if (pose == Pose.STANDING) le.setSwimming(false);
+                le.setPose(pose, fixed);
+            } catch (Throwable ignored) {}
+        }
+    }
+
     private void tickRaidApproach(World w, long now) {
         if (raidTargetBunker == null || raidStagingAnchor == null || raidStagingForward == null || raidStagingSide == null
                 || marchGuards.size() < 2) {
@@ -1313,10 +1746,8 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
             Location wingGoal = finalHop
                     ? computeAttackFlankSlot(w, bunkerLoc, wingEnt != null ? wingEnt.getLocation() : leadEnt.getLocation(), 1, 2, 1.45)
                     : offsetAlongside(bunkerLoc, hop, 0.85);
-            NpcNavHelper.navigateSegmented(lead, leadGoal, (float) (patrolSpeed * 1.15));
-            NpcNavHelper.navigateSegmented(wing, wingGoal, (float) (patrolSpeed * 1.15));
-            applyGuardAntiStackingSeparation(leadEnt, marchGuards, 0.95);
-            if (wingEnt != null) applyGuardAntiStackingSeparation(wingEnt, marchGuards, 0.95);
+            driveRaidGuardNav(lead, leadGoal, (float) (patrolSpeed * 1.15), now, true);
+            driveRaidGuardNav(wing, wingGoal, (float) (patrolSpeed * 1.15), now, false);
 
             if (now - lastRaiderStallCheckMs >= 1100L) {
                 if (lastRaiderPos != null && leadEnt.getWorld().equals(lastRaiderPos.getWorld())
@@ -1381,31 +1812,37 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
 
         Location lookPoint = snitchEnt != null ? snitchEnt.getLocation().add(0, 1.1, 0) : bunkerLoc.clone().add(0, 1.1, 0);
         Location centerFocus = snitchEnt != null ? snitchEnt.getLocation() : bunkerLoc;
+        boolean doLookTick = (marchBootTick++ % 5) == 0;
+
         if (leadEnt != null) {
-            Location leadSlot = computeAttackFlankSlot(w, centerFocus, leadEnt.getLocation(), 0, 2, 1.45);
-            if (leadEnt.getLocation().distanceSquared(leadSlot) > 0.75 * 0.75) {
-                NpcNavHelper.navigateSegmented(lead, leadSlot, (float) patrolSpeed);
+            Location leadSlot = computeAttackFlankSlot(w, centerFocus, leadEnt.getLocation(), 0, 2, 1.55);
+            double dSq = leadEnt.getLocation().distanceSquared(leadSlot);
+            if (dSq > 1.25 * 1.25) {
+                driveRaidGuardNav(lead, leadSlot, (float) patrolSpeed, now, true);
+            } else {
+                if (lead.getNavigator().isNavigating()) lead.getNavigator().cancelNavigation();
+                if (doLookTick) NpcNavHelper.lookAt(lead, lookPoint);
             }
-            applyGuardAntiStackingSeparation(leadEnt, marchGuards, 0.95);
-            NpcNavHelper.lookAt(lead, lookPoint);
         }
         if (wingEnt != null) {
-            Location wingSlot = computeAttackFlankSlot(w, centerFocus, wingEnt.getLocation(), 1, 2, 1.45);
-            if (wingEnt.getLocation().distanceSquared(wingSlot) > 0.75 * 0.75) {
-                NpcNavHelper.navigateSegmented(wing, wingSlot, (float) patrolSpeed);
+            Location wingSlot = computeAttackFlankSlot(w, centerFocus, wingEnt.getLocation(), 1, 2, 1.55);
+            double dSq = wingEnt.getLocation().distanceSquared(wingSlot);
+            if (dSq > 1.25 * 1.25) {
+                driveRaidGuardNav(wing, wingSlot, (float) patrolSpeed, now, false);
+            } else {
+                if (wing.getNavigator().isNavigating()) wing.getNavigator().cancelNavigation();
+                if (doLookTick) NpcNavHelper.lookAt(wing, lookPoint);
             }
-            applyGuardAntiStackingSeparation(wingEnt, marchGuards, 0.95);
-            NpcNavHelper.lookAt(wing, lookPoint);
         }
         if (snitch != null && snitchEnt != null && leadEnt != null) {
-            setNpcSneaking(snitchEnt, true);
-            NpcNavHelper.lookAt(snitch.npc, leadEnt.getLocation().add(0, 1.4, 0));
+            setNpcSneaking(snitchEnt, raidPunishBeat < 3);
+            if (doLookTick) NpcNavHelper.lookAt(snitch.npc, leadEnt.getLocation().add(0, 1.4, 0));
         }
 
         long elapsed = now - raidSubPhaseStartMs;
         if (raidPunishBeat == 0) {
             raidPunishBeat = 1;
-            if (leadEnt != null) showBubble(leadEnt, "&#EF4444&lFound the rat! Talk — now!", 2600L);
+            if (leadEnt != null) showBubble(leadEnt, "&#EF4444&lFound the rat! Hands up — NOW!", 2600L);
         } else if (raidPunishBeat == 1 && elapsed >= 1500L) {
             raidPunishBeat = 2;
             if (snitchEnt != null) showBubble(snitchEnt, "&#FDE047Wait—I swear I kept my mouth shut!", 2600L);
@@ -1418,11 +1855,22 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
             w.spawnParticle(Particle.CRIT, fxAt, 12, 0.25, 0.3, 0.25, 0.08);
             w.spawnParticle(Particle.SMOKE, fxAt, 8, 0.2, 0.25, 0.2, 0.02);
             w.playSound(fxAt, Sound.ENTITY_PLAYER_ATTACK_STRONG, 0.9f, 0.78f);
-            if (snitchEnt != null && strikeEnt != null) {
-                Vector push = snitchEnt.getLocation().toVector().subtract(strikeEnt.getLocation().toVector()).setY(0);
-                if (push.lengthSquared() > 0.01) snitchEnt.setVelocity(push.normalize().multiply(0.24).setY(0.12));
+            if (snitch != null && !snitch.isStoryline && snitchEnt != null) {
+                setNpcSneaking(snitchEnt, false);
+                capturedPrisonerActorId = snitch.id;
+                if (strikeEnt != null) {
+                    Vector push = snitchEnt.getLocation().toVector().subtract(strikeEnt.getLocation().toVector()).setY(0);
+                    if (push.lengthSquared() > 0.01) snitchEnt.setVelocity(push.normalize().multiply(0.20).setY(0.10));
+                }
+                showBubble(snitchEnt, "&#FCA5A5No—let me go! Someone help!", 2800L);
+                for (Player p : w.getPlayers()) {
+                    if (p.getLocation().distanceSquared(bunkerLoc) <= 45.0 * 45.0) {
+                        DCMessage.sendWarning(p, "The &#FFFFFFImperial Squad &#FDE047detained &#FFFFFF"
+                                + snitch.coloredNameplate.replaceAll("&#[0-9A-Fa-f]{6}", "") + " &#FDE047and is marching them to the exit gate!");
+                    }
+                }
             }
-            if (leadEnt != null) showBubble(leadEnt, "&#FCA5A5Final warning, citizen. Stay clean.", 2600L);
+            if (leadEnt != null) showBubble(leadEnt, "&#EF4444Cuff 'em. Escort prisoner to the gate!", 2800L);
         }
 
         if (now >= raidSubPhaseEndsAtMs) {
@@ -1474,12 +1922,13 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
                 raidReturnQueue.pollFirst();
                 hop = raidReturnQueue.peekFirst() != null ? raidReturnQueue.peekFirst() : slot0;
             }
-            NpcNavHelper.navigateSegmented(lead, hop, (float) (patrolSpeed * 1.18));
+            driveRaidGuardNav(lead, hop, (float) (patrolSpeed * 1.18), now, true);
         }
         if (!wingHome && wingEnt != null) {
             Location wHop = raidReturnQueue.isEmpty() ? slot1 : offsetAlongside(slot1, hop, 0.85);
-            NpcNavHelper.navigateSegmented(wing, wHop, (float) (patrolSpeed * 1.18));
+            driveRaidGuardNav(wing, wHop, (float) (patrolSpeed * 1.18), now, false);
         }
+        escortCapturedPrisoner(w, raidStagingAnchor, raidStagingForward, (float) (patrolSpeed * 1.18), now);
 
         if (now - lastRaiderStallCheckMs >= 1100L && leadEnt != null) {
             if (lastRaiderPos != null && leadEnt.getWorld().equals(lastRaiderPos.getWorld())
@@ -1578,6 +2027,10 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
             releaseBunker(actor);
             actor.state = AiState.IDLE;
             actor.stateEndsAtMs = now + ThreadLocalRandom.current().nextLong(1000L, 3500L);
+            if (!actor.isStoryline && (now - lastMarchEndedAtMs) <= 28_000L && ThreadLocalRandom.current().nextInt(100) < 55) {
+                actor.nextBubbleAtMs = now + 9000L;
+                showBubble(ent, pickUniqueLine(actor, "after_patrol", LINES_AFTER_PATROL), 6000L);
+            }
             return;
         }
 
@@ -2056,6 +2509,9 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
     }
 
     private void handleThreatReaction(World w, SlumsActor actor, Entity ent, long now) {
+        if (actor.id.equals(capturedPrisonerActorId)) {
+            return;
+        }
         if (actor.id.equals(raidSnitchActorId) && marchPhase == MarchPhase.RAID_PUNISH) {
             if (actor.npc != null) actor.npc.getNavigator().cancelNavigation();
             setNpcSneaking(ent, true);
@@ -2444,7 +2900,16 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
                 swingNpcArm(actor.npc);
                 if (now >= actor.nextBubbleAtMs && ThreadLocalRandom.current().nextInt(100) < 82) {
                     actor.nextBubbleAtMs = now + 11_000L;
-                    List<String> pool = (poi.type() == PoiType.CAMPFIRE) ? LINES_CAMPFIRE : LINES_POI_TECH;
+                    List<String> pool = switch (poi.type()) {
+                        case CAMPFIRE -> LINES_CAMPFIRE;
+                        case TRASH -> LINES_POI_TRASH;
+                        case BARREL -> LINES_POI_BARREL;
+                        case TOXIC_WATER -> LINES_POI_TOXIC;
+                        case COPPER_PIPE -> LINES_POI_PIPE;
+                        case PIZZA -> LINES_POI_PIZZA;
+                        default -> (lastMarchEndedAtMs > 0 && now - lastMarchEndedAtMs <= 28_000L)
+                                ? LINES_AFTER_PATROL : LINES_POI_TECH;
+                    };
                     showBubble(ent, pickUniqueLine(actor, "poi_" + poi.type().name(), pool), 6400L);
                 }
             } else if (now >= actor.stateEndsAtMs) {
@@ -2812,22 +3277,30 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
             return;
         }
 
+        double effTipCost = computeEffectiveTipCost(TrustTier.fromScore(rec.score));
         if (p.isSneaking()) {
             if (now - rec.lastTipAtMs < 4000L) return;
             rec.lastTipAtMs = now;
-            if (!withdrawVault(p, tipCost)) {
-                DCMessage.sendError(p, "You need &#FFFFFF$" + (int) tipCost + " &#FCA5A5to toss a street tip.");
+            if (effTipCost > 0.0 && !withdrawVault(p, effTipCost)) {
+                DCMessage.sendError(p, "You need &#FFFFFF$" + (int) effTipCost + " &#FCA5A5to toss a street tip.");
                 return;
             }
-            rec.coinsTipped++;
+            if (effTipCost > 0.0) rec.coinsTipped++;
             TrustTier before = TrustTier.fromScore(rec.score);
-            TrustTier after = trustStore.addScore(p.getUniqueId(), p.getName(), 6);
+            TrustTier after = effTipCost > 0.0
+                    ? trustStore.addScore(p.getUniqueId(), p.getName(), 6)
+                    : before;
             p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.25f);
             swingNpcArm(npc);
-            DCMessage.sendGeneral(p, "Tossed &#FFFFFF$" + (int) tipCost + " &#0CBF93(&#FFFFFF+6 Street Trust&#0CBF93, total &#FFFFFF"
-                    + rec.score + "&#0CBF93 [" + after.hexColor() + after.displayName() + "&#0CBF93]).");
+            if (effTipCost > 0.0) {
+                DCMessage.sendGeneral(p, "Tossed &#FFFFFF$" + (int) effTipCost + " &#0CBF93(&#FFFFFF+6 Street Trust&#0CBF93, total &#FFFFFF"
+                        + rec.score + "&#0CBF93 [" + after.hexColor() + after.displayName() + "&#0CBF93]).");
+            } else {
+                DCMessage.sendGeneral(p, "Syndicate Blood perk — free street intel ([" + after.hexColor() + after.displayName() + "&#0CBF93]).");
+            }
             if (after != before) {
-                DCMessage.sendInfo(p, "Street Trust standing rose to " + after.hexColor() + after.displayName() + "&#BAE6FD.");
+                DCMessage.sendInfo(p, "Street Trust standing rose to " + after.hexColor() + after.displayName()
+                        + " &#BAE6FD(Smuggler discounts & lower bribes unlocked!).");
             }
             deliverVerifiedRumor(p, npc.getEntity(), actor, after);
             return;
@@ -2837,9 +3310,20 @@ public class SlumsAiService implements Listener, CommandExecutor, TabCompleter {
         rec.lastRumorAtMs = now;
         TrustTier tier = TrustTier.fromScore(rec.score);
         deliverVerifiedRumor(p, npc.getEntity(), actor, tier);
-        DCMessage.sendHelp(p, "Tip: Sneak + Right-Click to toss &#FFFFFF$" + (int) tipCost
-                + " &#CBD5E1or Right-Click while holding food to build Street Trust (current: "
-                + tier.hexColor() + tier.displayName() + " &#FFFFFF" + rec.score + "&#CBD5E1).");
+        DCMessage.sendHelp(p, "Tip: Sneak + Right-Click for &#FFFFFF"
+                + (effTipCost <= 0.0 ? "FREE intel" : "$" + (int) effTipCost)
+                + " &#CBD5E1or share food for +10 Trust (standing: "
+                + tier.hexColor() + tier.displayName() + " &#FFFFFF" + rec.score
+                + "&#CBD5E1 — unlocks up to 30% Smuggler discount & -20% risk!).");
+    }
+
+    private double computeEffectiveTipCost(TrustTier tier) {
+        return switch (tier) {
+            case KNOWN_FACE -> Math.round(tipCost * 0.75);
+            case STREET_EAR -> Math.round(tipCost * 0.50);
+            case SYNDICATE_BLOOD -> 0.0;
+            default -> tipCost;
+        };
     }
 
     @EventHandler(priority = EventPriority.NORMAL)

@@ -13,6 +13,7 @@ import dc.dcessentials.modules.npc.ai.NpcLearningBrain;
 import dc.dcessentials.modules.npc.venue.NpcNavHelper;
 import dc.dcessentials.modules.randomscripts.SlumsTrustStore.TrustTier;
 import dc.dcessentials.modules.randomscripts.SlumsWorldService.BunkerSpot;
+import dc.dcessentials.modules.randomscripts.SlumsWorldService.PoiType;
 import dc.dcessentials.modules.randomscripts.SlumsWorldService.PortalLink;
 import dc.dcessentials.modules.randomscripts.SlumsWorldService.PortalPoint;
 import dc.dcessentials.modules.randomscripts.SlumsWorldService.ScannedPoi;
@@ -31,14 +32,15 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
-import org.bukkit.util.Vector;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
@@ -48,8 +50,11 @@ import java.util.concurrent.ThreadLocalRandom;
 /**
  * Integrates free-roaming alley mice ({@code black_mouse}, {@code brown_mouse},
  * {@code gray_mouse}, {@code white_mouse}) into {@code SlumsAiService} inside {@code slums_main}.
- * Players can feed Aged Swiss Wedges ({@code swiss}) to mice in exchange for
- * Black Market Door Scraps revealing the active Black Market portal ship doorway.
+ * <ul>
+ *     <li>Mice forage near City Street Pizza boxes ({@code PoiType.PIZZA}) and street corners.</li>
+ *     <li>Players can feed Aged Swiss Wedges ({@code swiss}) with an anti-exploit cooldown for Street Trust
+ *         and a live-updating 60-second {@code Black Market Door Scrap} synced with the DCNPC HUD Waypoint.</li>
+ * </ul>
  */
 public class SlumsMiceController implements Listener {
 
@@ -59,9 +64,9 @@ public class SlumsMiceController implements Listener {
     };
 
     private static final int SWISS_CMD = 1110036;
-    private static final int SCRAP_CMD = 1110037;
-    private static final long FEED_COOLDOWN_MS = 7000L;
-    private static final long HINT_COOLDOWN_MS = 2200L;
+    private static final long MOUSE_EAT_COOLDOWN_MS = 8_000L;
+    private static final long SCRAP_LIFETIME_MS = 60_000L;
+    private static final long HINT_COOLDOWN_MS = 2_200L;
 
     private static final class MouseActor {
         final UUID entityUuid;
@@ -70,6 +75,8 @@ public class SlumsMiceController implements Listener {
         long feedCooldownUntilMs = 0L;
         long eatingUntilMs = 0L;
         long nextPanicNudgeMs = 0L;
+        long nextPizzaSeekAtMs = 0L;
+        @Nullable Location pizzaTarget;
 
         MouseActor(UUID entityUuid, String variant, Location lastSafeLoc) {
             this.entityUuid = entityUuid;
@@ -85,10 +92,18 @@ public class SlumsMiceController implements Listener {
 
     private final NamespacedKey scrapDoorIdKey;
     private final NamespacedKey scrapWorldKey;
-    private final NamespacedKey scrapCreatedMsKey;
+    private final NamespacedKey scrapHintKey;
+    private final NamespacedKey scrapDoorXKey;
+    private final NamespacedKey scrapDoorYKey;
+    private final NamespacedKey scrapDoorZKey;
+    private final NamespacedKey scrapExpiresMsKey;
+    private final NamespacedKey scrapTotalDoorsKey;
 
     private final Map<UUID, MouseActor> mice = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastHintAtMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> playerFeedCooldownUntilMs = new ConcurrentHashMap<>();
+    private final Map<UUID, String> activeScrapWaypointDoor = new ConcurrentHashMap<>();
+    private long lastScrapRefreshMs = 0L;
     private Listener modelInteractBridge;
     private boolean registered = false;
 
@@ -100,7 +115,12 @@ public class SlumsMiceController implements Listener {
         this.learningBrain = learningBrain;
         this.scrapDoorIdKey = new NamespacedKey(plugin, "slums_door_scrap_id");
         this.scrapWorldKey = new NamespacedKey(plugin, "slums_door_scrap_world");
-        this.scrapCreatedMsKey = new NamespacedKey(plugin, "slums_door_scrap_ts");
+        this.scrapHintKey = new NamespacedKey(plugin, "slums_door_scrap_hint");
+        this.scrapDoorXKey = new NamespacedKey(plugin, "slums_door_scrap_x");
+        this.scrapDoorYKey = new NamespacedKey(plugin, "slums_door_scrap_y");
+        this.scrapDoorZKey = new NamespacedKey(plugin, "slums_door_scrap_z");
+        this.scrapExpiresMsKey = new NamespacedKey(plugin, "slums_door_scrap_exp");
+        this.scrapTotalDoorsKey = new NamespacedKey(plugin, "slums_door_scrap_total");
     }
 
     public void init() {
@@ -128,6 +148,8 @@ public class SlumsMiceController implements Listener {
         }
         despawnAll();
         lastHintAtMs.clear();
+        playerFeedCooldownUntilMs.clear();
+        activeScrapWaypointDoor.clear();
     }
 
     public void despawnAll() {
@@ -208,11 +230,99 @@ public class SlumsMiceController implements Listener {
 
             if (threatActive && now >= m.nextPanicNudgeMs && e instanceof Mob mob) {
                 m.nextPanicNudgeMs = now + 2600L;
+                m.pizzaTarget = null;
                 List<BunkerSpot> bunkers = worldService.getBunkers();
                 if (!bunkers.isEmpty()) {
                     BunkerSpot b = bunkers.get(ThreadLocalRandom.current().nextInt(bunkers.size()));
                     mob.getPathfinder().moveTo(new Location(w, b.x(), b.y(), b.z()), 1.25);
                 }
+                continue;
+            }
+
+            // Ambient foraging toward City Street Pizza boxes inside slums_main
+            if (e instanceof Mob mob && !threatActive) {
+                if (m.pizzaTarget != null) {
+                    if (loc.distanceSquared(m.pizzaTarget) <= 1.45 * 1.45) {
+                        m.pizzaTarget = null;
+                        m.eatingUntilMs = now + 2600L;
+                        m.nextPizzaSeekAtMs = now + ThreadLocalRandom.current().nextLong(14_000L, 26_000L);
+                        playMouseCheeseAnimation(e, m.variant);
+                        w.playSound(loc, Sound.ENTITY_GENERIC_EAT, SoundCategory.NEUTRAL, 0.65f, 1.85f);
+                        if (e instanceof LivingEntity le) {
+                            le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 45, 5, false, false, false));
+                        }
+                    } else if (now >= m.nextPizzaSeekAtMs) {
+                        m.pizzaTarget = null;
+                    }
+                } else if (now >= m.nextPizzaSeekAtMs) {
+                    m.nextPizzaSeekAtMs = now + ThreadLocalRandom.current().nextLong(9_000L, 18_000L);
+                    Location pizzaLoc = findNearestPizzaSpot(w, loc, 16.0);
+                    if (pizzaLoc != null) {
+                        m.pizzaTarget = pizzaLoc;
+                        mob.getPathfinder().moveTo(pizzaLoc, 1.08);
+                    }
+                }
+            }
+        }
+
+        // Live 1Hz countdown & 60s expiry sweep on Door Scraps across online players
+        if (now - lastScrapRefreshMs >= 1000L) {
+            lastScrapRefreshMs = now;
+            refreshActiveDoorScraps(now);
+        }
+    }
+
+    private @Nullable Location findNearestPizzaSpot(World w, Location origin, double radius) {
+        double maxSq = radius * radius;
+        Location best = null;
+        double bestSq = maxSq;
+        for (ScannedPoi p : worldService.getPois()) {
+            if (p.type() != PoiType.PIZZA) continue;
+            double dSq = (p.x() - origin.getX()) * (p.x() - origin.getX())
+                    + (p.y() - origin.getY()) * (p.y() - origin.getY())
+                    + (p.z() - origin.getZ()) * (p.z() - origin.getZ());
+            if (dSq <= bestSq) {
+                bestSq = dSq;
+                best = new Location(w, p.x(), p.y(), p.z());
+            }
+        }
+        return best;
+    }
+
+    private void refreshActiveDoorScraps(long now) {
+        PortalLink live = worldService.getActivePortalLink();
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            PlayerInventory inv = p.getInventory();
+            for (int slot = 0; slot < inv.getSize(); slot++) {
+                ItemStack stack = inv.getItem(slot);
+                if (stack == null || stack.getType() != Material.PAPER || !stack.hasItemMeta()) continue;
+                ItemMeta meta = stack.getItemMeta();
+                var pdc = meta.getPersistentDataContainer();
+                String doorId = pdc.get(scrapDoorIdKey, PersistentDataType.STRING);
+                if (doorId == null || doorId.isBlank()) continue;
+
+                long exp = pdc.getOrDefault(scrapExpiresMsKey, PersistentDataType.LONG, 0L);
+                boolean portalRotated = live != null && !live.door().id().equalsIgnoreCase(doorId);
+                if (now >= exp || portalRotated) {
+                    inv.setItem(slot, null);
+                    clearWaypointIfScrapActive(p, doorId);
+                    p.playSound(p.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, SoundCategory.PLAYERS, 0.65f, 0.75f);
+                    DCMessage.sendInfo(p, portalRotated
+                            ? "Your Black Market Door Scrap crumbled — the active doorway just shifted."
+                            : "Your Black Market Door Scrap crumbled into unreadable dust.");
+                    continue;
+                }
+
+                long remSec = Math.max(1L, (exp - now + 999L) / 1000L);
+                String doorHint = pdc.getOrDefault(scrapHintKey, PersistentDataType.STRING, "Unknown Landmark");
+                int dx = pdc.getOrDefault(scrapDoorXKey, PersistentDataType.INTEGER, 0);
+                int dy = pdc.getOrDefault(scrapDoorYKey, PersistentDataType.INTEGER, 131);
+                int dz = pdc.getOrDefault(scrapDoorZKey, PersistentDataType.INTEGER, 0);
+                int totalDoors = pdc.getOrDefault(scrapTotalDoorsKey, PersistentDataType.INTEGER,
+                        Math.max(1, worldService.getPortalDoors().size()));
+                meta.lore(buildScrapLore(doorId, totalDoors, doorHint, dx, dy, dz, remSec,
+                        doorId.equalsIgnoreCase(activeScrapWaypointDoor.get(p.getUniqueId()))));
+                stack.setItemMeta(meta);
             }
         }
     }
@@ -243,6 +353,14 @@ public class SlumsMiceController implements Listener {
         return fallback != null && worldService.isInsideSlums(fallback) ? fallback.clone() : null;
     }
 
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        UUID uid = event.getPlayer().getUniqueId();
+        lastHintAtMs.remove(uid);
+        playerFeedCooldownUntilMs.remove(uid);
+        activeScrapWaypointDoor.remove(uid);
+    }
+
     @EventHandler(priority = EventPriority.HIGH)
     public void onPlayerInteractEntity(PlayerInteractEntityEvent event) {
         if (event.getHand() != EquipmentSlot.HAND) return;
@@ -260,36 +378,58 @@ public class SlumsMiceController implements Listener {
         ItemStack item = event.getItem();
         if (item == null || item.getType() != Material.PAPER || !item.hasItemMeta()) return;
         ItemMeta meta = item.getItemMeta();
-        String scrapDoorId = meta.getPersistentDataContainer().get(scrapDoorIdKey, PersistentDataType.STRING);
+        var pdc = meta.getPersistentDataContainer();
+        String scrapDoorId = pdc.get(scrapDoorIdKey, PersistentDataType.STRING);
         if (scrapDoorId == null || scrapDoorId.isBlank()) return;
 
         Player player = event.getPlayer();
         event.setCancelled(true);
 
+        long now = System.currentTimeMillis();
+        long exp = pdc.getOrDefault(scrapExpiresMsKey, PersistentDataType.LONG, 0L);
         PortalLink live = worldService.getActivePortalLink();
-        if (live == null) {
-            DCMessage.sendWarning(player, "The Black Market signal is currently dormant.");
-            return;
-        }
-        if (!live.door().id().equalsIgnoreCase(scrapDoorId)) {
-            DCMessage.sendWarning(player, "This Door Scrap is outdated! Feed another alley mouse to locate the new doorway.");
+        if (now >= exp || live == null || !live.door().id().equalsIgnoreCase(scrapDoorId)) {
+            player.getInventory().setItemInMainHand(null);
+            clearWaypointIfScrapActive(player, scrapDoorId);
+            DCMessage.sendWarning(player, "This Door Scrap has expired — feed an alley mouse to locate the new doorway.");
             player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, SoundCategory.PLAYERS, 0.7f, 0.75f);
             return;
         }
+
         if (!player.getWorld().getName().equalsIgnoreCase(live.door().world())) {
             DCMessage.sendInfo(player, "Track this doorway inside &#FFFFFFLowerCity Slums&#BAE6FD.");
             return;
         }
 
-        Location doorLoc = new Location(player.getWorld(), live.door().x(), live.door().y(), live.door().z());
-        double dist = player.getLocation().distance(doorLoc);
-        String arrow = directionArrow(player, doorLoc);
-        int doorCount = Math.max(1, worldService.getPortalDoors().size());
-        String doorNum = formatDoorNumber(live.door().id());
-        player.sendActionBar(ColorUtil.toComponent("&#C084FC" + arrow + " Active Black Market " + doorNum
-                + " &8(" + doorCount + " doors) &8• &#55FF55" + String.format(Locale.US, "%.1fm", dist)
-                + " &8• &#38BDF8" + live.landmarkHint()));
-        player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 0.65f, 1.45f);
+        // Toggle DCNPC 3D HUD Waypoint ON/OFF on right-click
+        String currentWpDoor = activeScrapWaypointDoor.get(player.getUniqueId());
+        var wpMgr = plugin.getWaypointManager();
+        if (currentWpDoor != null && currentWpDoor.equalsIgnoreCase(scrapDoorId)) {
+            activeScrapWaypointDoor.remove(player.getUniqueId());
+            if (wpMgr != null) wpMgr.clearWaypoint(player);
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, SoundCategory.PLAYERS, 0.6f, 0.8f);
+            DCMessage.sendInfo(player, "Doorway HUD Waypoint toggled &#FCA5A5OFF&#BAE6FD.");
+        } else {
+            Location doorLoc = new Location(player.getWorld(), live.door().x(), live.door().y(), live.door().z());
+            activeScrapWaypointDoor.put(player.getUniqueId(), scrapDoorId);
+            if (wpMgr != null) wpMgr.setWaypoint(player, doorLoc, true);
+            player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 0.75f, 1.45f);
+            String doorLabel = formatDoorNumber(live.door().id());
+            double dist = player.getLocation().distance(doorLoc);
+            DCMessage.sendGeneral(player, "HUD Waypoint locked on &#FFFFFF" + doorLabel
+                    + " &#0CBF93(&#FFFFFF" + String.format(Locale.US, "%.1fm", dist)
+                    + "&#0CBF93). Right-Click scrap again to clear.");
+        }
+    }
+
+    private void clearWaypointIfScrapActive(Player player, String doorId) {
+        String active = activeScrapWaypointDoor.get(player.getUniqueId());
+        if (active != null && active.equalsIgnoreCase(doorId)) {
+            activeScrapWaypointDoor.remove(player.getUniqueId());
+            if (plugin.getWaypointManager() != null) {
+                plugin.getWaypointManager().clearWaypoint(player);
+            }
+        }
     }
 
     void handleModelMouseInteract(Player player, UUID entityUuid) {
@@ -314,15 +454,33 @@ public class SlumsMiceController implements Listener {
             return;
         }
 
+        // Per-player cooldown prevents spamming cheese every 7s to farm infinite Street Trust
+        long playerReadyAt = playerFeedCooldownUntilMs.getOrDefault(player.getUniqueId(), 0L);
+        if (now < playerReadyAt) {
+            long remSec = Math.max(1L, (playerReadyAt - now + 999L) / 1000L);
+            DCMessage.sendInfo(player, "The alley mice already sniffed your scent — wait &#FFFFFF"
+                    + formatDuration(remSec) + " &#BAE6FDbefore bribing again.");
+            return;
+        }
+
         if (now < mouse.feedCooldownUntilMs) {
             long remSec = Math.max(1L, (mouse.feedCooldownUntilMs - now + 999L) / 1000L);
-            DCMessage.sendInfo(player, "This alley mouse is still nibbling its cheese (&#FFFFFF" + remSec + "s&#BAE6FD).");
+            DCMessage.sendInfo(player, "This alley mouse is still chewing (&#FFFFFF" + remSec + "s&#BAE6FD).");
             return;
         }
 
         consumeOneCheese(player, cheeseSlot);
-        mouse.feedCooldownUntilMs = now + FEED_COOLDOWN_MS;
+        TrustTier curTier = trustStore.getTier(player.getUniqueId());
+        long rewardCooldownMs = switch (curTier) {
+            case SYNDICATE_BLOOD -> 75_000L;
+            case STREET_EAR -> 120_000L;
+            case KNOWN_FACE -> 150_000L;
+            default -> 180_000L;
+        };
+        playerFeedCooldownUntilMs.put(player.getUniqueId(), now + rewardCooldownMs);
+        mouse.feedCooldownUntilMs = now + MOUSE_EAT_COOLDOWN_MS;
         mouse.eatingUntilMs = now + 2200L;
+        mouse.pizzaTarget = null;
 
         if (entity instanceof LivingEntity le) {
             le.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 45, 6, false, false, false));
@@ -345,65 +503,77 @@ public class SlumsMiceController implements Listener {
             return;
         }
 
-        ItemStack scrap = buildDoorScrap(link);
+        ItemStack scrap = buildDoorScrap(link, now);
         DropOwnershipService.deliverOrDropExclusive(player, mLoc.clone().add(0, 0.4, 0), scrap);
 
         String doorLabel = formatDoorNumber(link.door().id());
-        DCMessage.sendGeneral(player, "The alley mouse nibbled your cheese and dropped a &#C084FCBlack Market Door Scrap &#0CBF93-> &#FFFFFF"
-                + doorLabel + " &#0CBF93near &#38BDF8" + link.landmarkHint()
-                + " &#0CBF93(&#FFFFFF+4 Street Trust&#0CBF93, total &#FFFFFF" + rec.score + "&#0CBF93).");
+        DCMessage.sendGeneral(player, "Alley mouse dropped a &#C084FCBlack Market Door Scrap &#0CBF93-> &#FFFFFF"
+                + doorLabel + " &#0CBF93(&#FFFFFF+4 Street Trust&#0CBF93, total &#FFFFFF" + rec.score + "&#0CBF93). Right-Click scrap to toggle Waypoint!");
         if (after != before) {
-            DCMessage.sendInfo(player, "Street Trust standing rose to " + after.hexColor() + after.displayName() + "&#BAE6FD.");
+            DCMessage.sendInfo(player, "Street Trust standing rose to " + after.hexColor() + after.displayName()
+                    + " &#BAE6FD(Smuggler discounts & lower bribes unlocked!).");
         }
     }
 
-    private ItemStack buildDoorScrap(PortalLink link) {
+    private ItemStack buildDoorScrap(PortalLink link, long nowMs) {
         PortalPoint door = link.door();
-        PortalPoint ship = worldService.getPortalShips().get(door.id());
         int totalDoors = Math.max(1, worldService.getPortalDoors().size());
-        String doorLabel = formatDoorNumber(door.id());
-        long mins = link.remainingSeconds() / 60L;
-        long secs = link.remainingSeconds() % 60L;
-        String window = mins > 0 ? mins + "m " + secs + "s" : secs + "s";
+        long lifeMs = Math.min(SCRAP_LIFETIME_MS, Math.max(5_000L, link.remainingSeconds() * 1000L));
+        long expiresAtMs = nowMs + lifeMs;
+        long remSec = Math.max(1L, (lifeMs + 999L) / 1000L);
+        int dx = (int) Math.floor(door.x());
+        int dy = (int) Math.floor(door.y());
+        int dz = (int) Math.floor(door.z());
 
         ItemStack scrap = new ItemStack(Material.PAPER, 1);
         ItemMeta meta = scrap.getItemMeta();
         if (meta != null) {
             meta.displayName(ColorUtil.toItemComponent("&#C084FCBlack Market Door Scrap"));
-            List<Component> lore = new ArrayList<>();
-            lore.add(ColorUtil.toItemComponent("&#64748BMouse-Chewed Underworld Note"));
-            lore.add(Component.empty());
-            lore.add(ColorUtil.toItemComponent("&#BAE6FDAfter nibbling your Aged Swiss Wedge,"));
-            lore.add(ColorUtil.toItemComponent("&#BAE6FDan alley mouse dragged this slip from a vent:"));
-            lore.add(Component.empty());
-            lore.add(ColorUtil.toItemComponent("&#94A3B8• Active Doorway: &#FFFFFF" + doorLabel + " &#64748B(" + totalDoors + " total)"));
-            lore.add(ColorUtil.toItemComponent("&#94A3B8• Landmark: &#38BDF8" + link.landmarkHint()));
-            lore.add(ColorUtil.toItemComponent("&#94A3B8• Door Coords: &#FACC15X " + (int) Math.floor(door.x())
-                    + ", Y " + (int) Math.floor(door.y()) + ", Z " + (int) Math.floor(door.z())));
-            if (ship != null) {
-                lore.add(ColorUtil.toItemComponent("&#94A3B8• Ship Mooring: &#0CBF93X " + (int) Math.floor(ship.x())
-                        + ", Y " + (int) Math.floor(ship.y()) + ", Z " + (int) Math.floor(ship.z())));
-            }
-            lore.add(ColorUtil.toItemComponent("&#94A3B8• Signal Window: &#55FF55~" + window + " remaining"));
-            lore.add(Component.empty());
-            lore.add(ColorUtil.toItemComponent("&#38BDF8Right-Click in LowerCity to ping live direction"));
-            meta.lore(lore);
-            meta.setCustomModelData(SCRAP_CMD);
+            meta.lore(buildScrapLore(door.id(), totalDoors, link.landmarkHint(), dx, dy, dz, remSec, false));
             meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
 
             var pdc = meta.getPersistentDataContainer();
             pdc.set(scrapDoorIdKey, PersistentDataType.STRING, door.id());
             pdc.set(scrapWorldKey, PersistentDataType.STRING, door.world());
-            pdc.set(scrapCreatedMsKey, PersistentDataType.LONG, System.currentTimeMillis());
+            pdc.set(scrapHintKey, PersistentDataType.STRING, link.landmarkHint());
+            pdc.set(scrapDoorXKey, PersistentDataType.INTEGER, dx);
+            pdc.set(scrapDoorYKey, PersistentDataType.INTEGER, dy);
+            pdc.set(scrapDoorZKey, PersistentDataType.INTEGER, dz);
+            pdc.set(scrapExpiresMsKey, PersistentDataType.LONG, expiresAtMs);
+            pdc.set(scrapTotalDoorsKey, PersistentDataType.INTEGER, totalDoors);
             scrap.setItemMeta(meta);
         }
         return scrap;
+    }
+
+    private static List<Component> buildScrapLore(String doorId, int totalDoors, String landmarkHint,
+                                                    int dx, int dy, int dz, long remainingSeconds, boolean waypointOn) {
+        String doorLabel = formatDoorNumber(doorId);
+        List<Component> lore = new ArrayList<>();
+        lore.add(ColorUtil.toItemComponent("&8Underworld Relic  •  Undercity Note"));
+        lore.add(Component.empty());
+        lore.add(ColorUtil.toItemComponent("&#94A3B8• Active Doorway: &#FFFFFF" + doorLabel + " &8(" + totalDoors + " total)"));
+        lore.add(ColorUtil.toItemComponent("&#94A3B8• Landmark: &#38BDF8" + landmarkHint));
+        lore.add(ColorUtil.toItemComponent("&#94A3B8• Coordinates: &#FACC15X " + dx + ", Y " + dy + ", Z " + dz));
+        lore.add(ColorUtil.toItemComponent("&#94A3B8• Scrap Decay: " + (remainingSeconds <= 15 ? "&#EF4444" : "&#55FF55") + remainingSeconds + "s"));
+        lore.add(Component.empty());
+        lore.add(ColorUtil.toItemComponent("§8§m=§r &8ʀɪɢʜᴛ-ᴄʟɪᴄᴋ &8• "
+                + (waypointOn ? "&#55FF55Waypoint ON &8• &7Click to Hide" : "&#38BDF8Waypoint OFF &8• &7Click to Track")));
+        lore.add(ColorUtil.toItemComponent("&7┃ &#C084FCAlley Lead: &r&7Toggles your 3D HUD Waypoint onto"));
+        lore.add(ColorUtil.toItemComponent("&f┃ &7the active Black Market door before ink fades."));
+        return lore;
     }
 
     private static String formatDoorNumber(String rawId) {
         if (rawId == null || rawId.isBlank()) return "Unknown Door";
         String digits = rawId.replaceAll("[^0-9]", "");
         return digits.isEmpty() ? rawId : "Door #" + digits;
+    }
+
+    private static String formatDuration(long totalSec) {
+        long m = totalSec / 60L;
+        long s = totalSec % 60L;
+        return m > 0 ? m + "m " + s + "s" : s + "s";
     }
 
     private static @Nullable EquipmentSlot findHeldSwissSlot(Player player) {
@@ -418,10 +588,7 @@ public class SlumsMiceController implements Listener {
         if (meta == null) return false;
         String id = meta.getPersistentDataContainer().get(ItemRegistry.ITEM_ID_KEY, PersistentDataType.STRING);
         if ("swiss".equalsIgnoreCase(id)) return true;
-        if (item.getType() == Material.PAPER && meta.hasCustomModelData() && meta.getCustomModelData() == SWISS_CMD) {
-            return true;
-        }
-        return false;
+        return item.getType() == Material.PAPER && meta.hasCustomModelData() && meta.getCustomModelData() == SWISS_CMD;
     }
 
     private static void consumeOneCheese(Player player, EquipmentSlot slot) {
@@ -448,29 +615,6 @@ public class SlumsMiceController implements Listener {
                 opt.get().getAnimationHandler().playAnimation("cheese", 0.1, 0.2, 1.0, false);
             }
         } catch (Throwable ignored) {}
-    }
-
-    private static String directionArrow(Player player, Location target) {
-        Location eye = player.getLocation();
-        Vector toTarget = new Vector(target.getX() - eye.getX(), 0, target.getZ() - eye.getZ());
-        if (toTarget.lengthSquared() < 0.05) return "✦";
-        Vector look = eye.getDirection().setY(0);
-        if (look.lengthSquared() < 0.001) return "⬆";
-
-        double targetAng = Math.atan2(-toTarget.getX(), toTarget.getZ());
-        double lookAng = Math.atan2(-look.getX(), look.getZ());
-        double rel = Math.toDegrees(targetAng - lookAng);
-        while (rel <= -180.0) rel += 360.0;
-        while (rel > 180.0) rel -= 360.0;
-
-        if (rel >= -22.5 && rel < 22.5) return "⬆";
-        if (rel >= 22.5 && rel < 67.5) return "↗";
-        if (rel >= 67.5 && rel < 112.5) return "➡";
-        if (rel >= 112.5 && rel < 157.5) return "↘";
-        if (rel >= -67.5 && rel < -22.5) return "↖";
-        if (rel >= -112.5 && rel < -67.5) return "⬅";
-        if (rel >= -157.5 && rel < -112.5) return "↙";
-        return "⬇";
     }
 
     private static final class MythicBridge {

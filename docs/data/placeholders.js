@@ -122,6 +122,7 @@ window.WIKI_DATA.PLACEHOLDERS_REGISTRY = [
   { ph: "%dragoncote_slums_trust_tier%", scope: "PAPI + DCNPC", returns: "Standing label", audience: "player", desc: "Street Trust rank: Outsider, Known Face, Street Ear, or Syndicate Blood." },
   { ph: "%dragoncote_slums_trust_badge%", scope: "PAPI + DCNPC", returns: "Colored badge", audience: "player", desc: "Hex-colored Street Trust standing badge." },
   { ph: "%dragoncote_slums_march_active%", scope: "PAPI", returns: "true / false", audience: "player", desc: "Whether a 2×4 CRIMSON_MINION dominance sweep or bunker panic is currently underway in slums_main." },
+  { ph: "%dragoncote_slums_door_count%", scope: "PAPI + DCNPC", returns: "Integer (e.g. 6)", audience: "player", desc: "Dynamic count of registered Black Market portal doorways in Slums." },
   { ph: "%dragoncote_slums_contract_state%", scope: "PAPI + HUD", returns: "State enum", audience: "player", desc: "Active Smuggler contract state: NONE, TRANSIT, READY_DEADDROP, IMPOUNDED_PORT, or ESCAPING_PORT." },
   { ph: "%dragoncote_slums_portal_hint%", scope: "PAPI", returns: "Verified doorway clue", audience: "player", desc: "Live active Black Market doorway landmark (only revealed at Syndicate Blood 80+ Street Trust)." },
 

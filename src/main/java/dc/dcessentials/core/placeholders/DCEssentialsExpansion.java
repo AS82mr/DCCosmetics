@@ -1024,6 +1024,7 @@ public class DCEssentialsExpansion extends PlaceholderExpansion {
                 yield dc.dcessentials.core.util.ColorUtil.colorize(tier.hexColor() + tier.displayName());
             }
             case "march_active" -> (ai != null && ai.isMarchThreatActive()) ? "true" : "false";
+            case "door_count" -> world != null ? String.valueOf(Math.max(1, world.getPortalDoors().size())) : "6";
             case "contract_state" -> ops != null ? ops.getContractStateLabel(player.getUniqueId()) : "NONE";
             case "portal_hint" -> {
                 if (ai == null || world == null) yield "&7Unknown";

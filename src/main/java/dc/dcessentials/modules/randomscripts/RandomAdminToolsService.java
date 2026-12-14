@@ -534,21 +534,21 @@ public class RandomAdminToolsService implements Listener, CommandExecutor, TabCo
                     boolean delta = valStr.startsWith("+") || valStr.startsWith("-");
                     float parsed = Float.parseFloat(valStr);
                     float next = delta ? cfg.stepDist + parsed : parsed;
-                    cfg.stepDist = Math.max(0.15f, Math.min(3.0f, Math.round(next * 1000.0f) / 1000.0f));
+                    cfg.stepDist = Math.max(0.05f, Math.min(3.0f, Math.round(next * 1000.0f) / 1000.0f));
                 }
                 case "yoff" -> {
                     if (valStr.equalsIgnoreCase("0") || valStr.equalsIgnoreCase("reset")) {
                         cfg.yOffset = 0f;
-                    } else {
-                        boolean delta = valStr.startsWith("+") || valStr.startsWith("-");
-                        float parsed = Float.parseFloat(valStr);
-                        // Presets like -0.50 / -0.25 vs explicit delta prefix d+0.10 / d-0.10
-                        float next = valStr.startsWith("d") ? cfg.yOffset + Float.parseFloat(valStr.substring(1)) : parsed;
-                        if (args.length > 2 && args[1].equalsIgnoreCase("add")) {
-                            next = cfg.yOffset + Float.parseFloat(args[2]);
-                            reopenId = args.length > 3 ? args[3] : null;
-                        }
+                    } else if (args.length > 2 && valStr.equalsIgnoreCase("add")) {
+                        float next = cfg.yOffset + Float.parseFloat(args[2]);
+                        reopenId = args.length > 3 ? args[3] : null;
                         cfg.yOffset = Math.max(-2.0f, Math.min(2.0f, Math.round(next * 100.0f) / 100.0f));
+                    } else if (valStr.startsWith("d")) {
+                        float next = cfg.yOffset + Float.parseFloat(valStr.substring(1));
+                        cfg.yOffset = Math.max(-2.0f, Math.min(2.0f, Math.round(next * 100.0f) / 100.0f));
+                    } else {
+                        float parsed = Float.parseFloat(valStr);
+                        cfg.yOffset = Math.max(-2.0f, Math.min(2.0f, Math.round(parsed * 100.0f) / 100.0f));
                     }
                 }
                 case "raydist" -> {
@@ -765,20 +765,26 @@ public class RandomAdminToolsService implements Listener, CommandExecutor, TabCo
             p.sendMessage(anchorRow);
 
             Component distRow = ColorUtil.toComponent("  &7Step Dist (&#FFFFFF" + cfg.stepDist + "m&7): ")
-                    .append(chipBtn("0.20", Math.abs(cfg.stepDist - 0.20f) < 0.01f, "/shulkerwand dist 0.20 " + id,
+                    .append(chipBtn("0.05", Math.abs(cfg.stepDist - 0.05f) < 0.005f, "/shulkerwand dist 0.05 " + id,
+                            "&7Micro step offset (0.05m minimum; Face Snap clears MF's 0.35m dedupe if overlapping)"))
+                    .append(Component.text(" "))
+                    .append(chipBtn("0.10", Math.abs(cfg.stepDist - 0.10f) < 0.005f, "/shulkerwand dist 0.10 " + id,
+                            "&7Ultra-fine step offset (0.10m)"))
+                    .append(Component.text(" "))
+                    .append(chipBtn("0.20", Math.abs(cfg.stepDist - 0.20f) < 0.005f, "/shulkerwand dist 0.20 " + id,
                             "&7Small step offset (auto-clamps to MF's 0.355m minimum if colliding)"))
                     .append(Component.text(" "))
-                    .append(chipBtn("0.28", Math.abs(cfg.stepDist - 0.28f) < 0.01f, "/shulkerwand dist 0.28 " + id,
+                    .append(chipBtn("0.28", Math.abs(cfg.stepDist - 0.28f) < 0.005f, "/shulkerwand dist 0.28 " + id,
                             "&7Compact corner step (MF hard min between shulkers is 0.35m)"))
                     .append(Component.text(" "))
-                    .append(chipBtn("0.355 Tight", Math.abs(cfg.stepDist - 0.355f) < 0.01f, "/shulkerwand dist 0.355 " + id,
+                    .append(chipBtn("0.355 Tight", Math.abs(cfg.stepDist - 0.355f) < 0.005f, "/shulkerwand dist 0.355 " + id,
                             "&7Exact tightest spacing MyFurniture's engine spawns (<0.35m gets skipped by MF)"))
                     .append(Component.text(" "))
-                    .append(chipBtn("0.42", Math.abs(cfg.stepDist - 0.42f) < 0.01f, "/shulkerwand dist 0.42 " + id, "&7Default spacing"))
+                    .append(chipBtn("0.42", Math.abs(cfg.stepDist - 0.42f) < 0.005f, "/shulkerwand dist 0.42 " + id, "&7Default spacing"))
                     .append(Component.text(" "))
-                    .append(chipBtn("0.60", Math.abs(cfg.stepDist - 0.60f) < 0.01f, "/shulkerwand dist 0.60 " + id, "&7Medium spacing"))
+                    .append(chipBtn("0.60", Math.abs(cfg.stepDist - 0.60f) < 0.005f, "/shulkerwand dist 0.60 " + id, "&7Medium spacing"))
                     .append(Component.text(" "))
-                    .append(chipBtn("0.85", Math.abs(cfg.stepDist - 0.85f) < 0.01f, "/shulkerwand dist 0.85 " + id, "&7Wide spacing"))
+                    .append(chipBtn("0.85", Math.abs(cfg.stepDist - 0.85f) < 0.005f, "/shulkerwand dist 0.85 " + id, "&7Wide spacing"))
                     .append(Component.text(" "))
                     .append(chipBtn("-0.05", false, "/shulkerwand dist -0.05 " + id, "&7Decrease step distance by 0.05m"))
                     .append(Component.text(" "))
@@ -786,19 +792,27 @@ public class RandomAdminToolsService implements Listener, CommandExecutor, TabCo
             p.sendMessage(distRow);
 
             Component yRow = ColorUtil.toComponent("  &7Y Offset (&#FFFFFF" + cfg.yOffset + "m&7): ")
-                    .append(chipBtn("-0.50", Math.abs(cfg.yOffset + 0.50f) < 0.01f, "/shulkerwand yoff -0.50 " + id, "&7Lower by half block"))
+                    .append(chipBtn("-0.50", Math.abs(cfg.yOffset + 0.50f) < 0.005f, "/shulkerwand yoff -0.50 " + id, "&7Lower by half block"))
                     .append(Component.text(" "))
-                    .append(chipBtn("-0.25", Math.abs(cfg.yOffset + 0.25f) < 0.01f, "/shulkerwand yoff -0.25 " + id, "&7Lower by quarter block"))
+                    .append(chipBtn("-0.25", Math.abs(cfg.yOffset + 0.25f) < 0.005f, "/shulkerwand yoff -0.25 " + id, "&7Lower by quarter block"))
                     .append(Component.text(" "))
-                    .append(chipBtn("-0.10", Math.abs(cfg.yOffset + 0.10f) < 0.01f, "/shulkerwand yoff -0.10 " + id, "&7Slightly lower"))
+                    .append(chipBtn("-0.10", Math.abs(cfg.yOffset + 0.10f) < 0.005f, "/shulkerwand yoff -0.10 " + id, "&7Slightly lower"))
                     .append(Component.text(" "))
-                    .append(chipBtn("0", Math.abs(cfg.yOffset) < 0.01f, "/shulkerwand yoff 0 " + id, "&7Reset Y offset"))
+                    .append(chipBtn("-0.05", Math.abs(cfg.yOffset + 0.05f) < 0.005f, "/shulkerwand yoff -0.05 " + id, "&7Set Y offset to -0.05m"))
                     .append(Component.text(" "))
-                    .append(chipBtn("+0.10", Math.abs(cfg.yOffset - 0.10f) < 0.01f, "/shulkerwand yoff 0.10 " + id, "&7Slightly higher"))
+                    .append(chipBtn("0", Math.abs(cfg.yOffset) < 0.005f, "/shulkerwand yoff 0 " + id, "&7Reset Y offset"))
                     .append(Component.text(" "))
-                    .append(chipBtn("+0.25", Math.abs(cfg.yOffset - 0.25f) < 0.01f, "/shulkerwand yoff 0.25 " + id, "&7Raise by quarter block"))
+                    .append(chipBtn("+0.05", Math.abs(cfg.yOffset - 0.05f) < 0.005f, "/shulkerwand yoff 0.05 " + id, "&7Set Y offset to +0.05m"))
                     .append(Component.text(" "))
-                    .append(chipBtn("+0.50", Math.abs(cfg.yOffset - 0.50f) < 0.01f, "/shulkerwand yoff 0.50 " + id, "&7Raise by half block"));
+                    .append(chipBtn("+0.10", Math.abs(cfg.yOffset - 0.10f) < 0.005f, "/shulkerwand yoff 0.10 " + id, "&7Slightly higher"))
+                    .append(Component.text(" "))
+                    .append(chipBtn("+0.25", Math.abs(cfg.yOffset - 0.25f) < 0.005f, "/shulkerwand yoff 0.25 " + id, "&7Raise by quarter block"))
+                    .append(Component.text(" "))
+                    .append(chipBtn("+0.50", Math.abs(cfg.yOffset - 0.50f) < 0.005f, "/shulkerwand yoff 0.50 " + id, "&7Raise by half block"))
+                    .append(Component.text(" "))
+                    .append(chipBtn("-0.05 step", false, "/shulkerwand yoff add -0.05 " + id, "&7Nudge Y offset down by 0.05m"))
+                    .append(Component.text(" "))
+                    .append(chipBtn("+0.05 step", false, "/shulkerwand yoff add 0.05 " + id, "&7Nudge Y offset up by 0.05m"));
             p.sendMessage(yRow);
 
             if (isRay) {

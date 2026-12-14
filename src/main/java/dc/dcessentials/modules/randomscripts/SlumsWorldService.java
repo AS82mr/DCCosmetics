@@ -67,7 +67,7 @@ public class SlumsWorldService implements Listener, CommandExecutor, TabComplete
     public static final String DEFAULT_SLUMS_REGION = "slums_main";
 
     public enum PoiType {
-        BENCH, CUSHION, CAMPFIRE, ATM, TELEPHONE, VENDING, TRASH, SIGN, DEADDROP_BOX
+        BENCH, CUSHION, CAMPFIRE, ATM, TELEPHONE, VENDING, TRASH, BARREL, TOXIC_WATER, COPPER_PIPE, PIZZA, SIGN, DEADDROP_BOX
     }
 
     public record ScannedPoi(String id, PoiType type, String sourceId, double x, double y, double z, float yaw) {}
@@ -275,7 +275,7 @@ public class SlumsWorldService implements Listener, CommandExecutor, TabComplete
             }
         }
         for (ScannedPoi p : pois) {
-            if (p.type() == PoiType.DEADDROP_BOX || p.type() == PoiType.SIGN) continue;
+            if (p.type() == PoiType.DEADDROP_BOX || p.type() == PoiType.SIGN || p.type() == PoiType.PIZZA) continue;
             double dSq = distSq(door.x(), door.y(), door.z(), p.x(), p.y(), p.z());
             if (dSq < bestDistSq) {
                 bestDistSq = dSq;
@@ -307,6 +307,10 @@ public class SlumsWorldService implements Listener, CommandExecutor, TabComplete
             case TELEPHONE -> "broken payphone booth";
             case VENDING -> "jammed vending unit";
             case TRASH -> "scrap bin";
+            case BARREL -> "biohazard drum";
+            case TOXIC_WATER -> "poisoned basin";
+            case COPPER_PIPE -> "copper pipe grate";
+            case PIZZA -> "alley pizza stash";
             default -> "alley marker";
         };
     }
@@ -771,6 +775,20 @@ public class SlumsWorldService implements Listener, CommandExecutor, TabComplete
                                     x + 0.5, y, z + 0.5, 0f));
                             campfiresFound.add(new int[]{x, y, z});
                         }
+                    } else if (mat == Material.WAXED_EXPOSED_COPPER_GRATE || mat == Material.EXPOSED_COPPER_GRATE) {
+                        if (hasAdjacentTrapdoorOrCopper(b)) {
+                            String cKey = "PIPE:" + (x >> 2) + "," + (y >> 1) + "," + (z >> 2);
+                            if (dedupeKeys.add(cKey)) {
+                                pois.add(new ScannedPoi("poi_" + poiIdx++, PoiType.COPPER_PIPE, mat.name().toLowerCase(Locale.ROOT),
+                                        x + 0.5, y, z + 0.5, 0f));
+                            }
+                        }
+                    } else if (mat == Material.WATER && isToxicWaterBlock(b)) {
+                        String tKey = "TOXIC:" + (x >> 2) + "," + (y >> 1) + "," + (z >> 2);
+                        if (dedupeKeys.add(tKey)) {
+                            pois.add(new ScannedPoi("poi_" + poiIdx++, PoiType.TOXIC_WATER, "toxic_water",
+                                    x + 0.5, y + 1.0, z + 0.5, 0f));
+                        }
                     } else if ((mat == Material.PLAYER_HEAD || snHasShelf(mat)) && !b.getRelative(BlockFace.UP).getType().isSolid()) {
                         String key = "CUSHION:" + x + "," + y + "," + z;
                         if (dedupeKeys.add(key)) {
@@ -1011,9 +1029,34 @@ public class SlumsWorldService implements Listener, CommandExecutor, TabComplete
         return mat.name().contains("CUSHION");
     }
 
+    private static boolean hasAdjacentTrapdoorOrCopper(Block b) {
+        for (BlockFace f : new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST, BlockFace.UP, BlockFace.DOWN}) {
+            String n = b.getRelative(f).getType().name();
+            if (n.contains("TRAPDOOR") || n.contains("COPPER")) return true;
+        }
+        return false;
+    }
+
+    private static boolean isToxicWaterBlock(Block b) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                Material m = b.getRelative(dx, 0, dz).getType();
+                Material below = b.getRelative(dx, -1, dz).getType();
+                if (m == Material.MANGROVE_WOOD || m == Material.MANGROVE_LOG || m == Material.LILY_PAD
+                        || below == Material.MAGMA_BLOCK || below == Material.MUD) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static @Nullable PoiType classifyProp(String rawId) {
         String id = rawId.toLowerCase(Locale.ROOT);
-        if (id.contains("box_0") || id.contains("pizza_box") || id.contains("robotbox") || id.contains("scifi_crate")) return PoiType.DEADDROP_BOX;
+        if (id.contains("pizza")) return PoiType.PIZZA;
+        if (id.contains("biohard") || id.contains("biohazard") || id.contains("barrel")) return PoiType.BARREL;
+        if (id.contains("trash") || id.contains("bin") || id.contains("dumpster")) return PoiType.TRASH;
+        if (id.contains("box_0") || id.contains("carton") || id.contains("robotbox") || id.contains("scifi_crate")) return PoiType.DEADDROP_BOX;
         if (id.contains("bench")) return PoiType.BENCH;
         if (id.contains("cushion") || id.contains("pillow") || id.contains("pouf")
                 || id.contains("sofa") || id.contains("chair") || id.contains("stool")
@@ -1022,7 +1065,6 @@ public class SlumsWorldService implements Listener, CommandExecutor, TabComplete
         if (id.contains("atm")) return PoiType.ATM;
         if (id.contains("telephone") || id.contains("phone")) return PoiType.TELEPHONE;
         if (id.contains("vending") || id.contains("newspaper")) return PoiType.VENDING;
-        if (id.contains("trash") || id.contains("bin")) return PoiType.TRASH;
         if (id.contains("sign") || id.contains("graffiti") || id.contains("hologram")) return PoiType.SIGN;
         return null;
     }

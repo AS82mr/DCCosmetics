@@ -109,8 +109,8 @@ public final class DefaultStoryContentSeeder {
                 "Detention Block Breaker", "IRON_BARS", "Slums Entry Cell / Drain grates near /lc spawn.",
                 "PLAYER", List.of("Watch the bunker sirens! Imperial patrols sweep every few minutes."));
         addCast(cfg, "nadia", "Nadia", "Signal Tech Nadia", "rebellion", "slums", 2,
-                "Scanner & Door Splicer", "REPEATER", "Near Door1 / Door2 rotating security scanners in Slums.",
-                "PLAYER", List.of("Door1 and Door2 rotate silently — read scanner pulses before sprinting."));
+                "Scanner & Door Splicer", "REPEATER", "Near the %dragoncote_slums_door_count% rotating doorway scanners in Slums.",
+                "PLAYER", List.of("All %dragoncote_slums_door_count% hidden portal doors cycle silently — toss Aged Swiss Wedges to alley mice to reveal the live doorway."));
         addCast(cfg, "gideon", "Gideon", "Lookout Gideon", "rebellion", "slums", 2,
                 "Alleyway Watchman", "SPYGLASS", "Slums scaffold overlooking main bunker lane.",
                 "PLAYER", List.of("Ten bunkers hide below these pipes. Memorize the closest hatch."));
@@ -124,8 +124,8 @@ public final class DefaultStoryContentSeeder {
                 "Scanner Jammer", "REDSTONE", "Shadowed archways past Bunker 3.",
                 "PLAYER", List.of("High Smuggler Risk lures tougher sweeps — spend heat wisely."));
         addCast(cfg, "finch", "Finch", "Informant Finch", "blackmarket", "slums", 2,
-                "Passage Courier", "PAPER", "Near the sealed tunnel leading toward room1.",
-                "PLAYER", List.of("Room1 dumps right onto the Port & Blackmarket foundation."));
+                "Passage Courier", "PAPER", "Near the sealed tunnels leading across %dragoncote_slums_door_count% portal doors toward Room 1.",
+                "PLAYER", List.of("Only one of the %dragoncote_slums_door_count% bay doors opens cleanly to Room 1 at a time — watch what the alley mice drag out for cheese."));
         addCast(cfg, "krux", "Krux", "Sapper Krux", "blackmarket", "port_blackmarket", 2,
                 "EMP & Laser Breach Specialist", "TNT", "Facing the Slums/Port Holographic Laser Gate checkpoint.",
                 "PLAYER", List.of("Lob an EMP Charge straight at the holographic emitters for a 30s window."));
@@ -438,7 +438,7 @@ public final class DefaultStoryContentSeeder {
         cfg.set("arc.main_storyline", true);
         cfg.set("arc.sort_order", 20);
         cfg.set("arc.icon", "REDSTONE_TORCH");
-        cfg.set("arc.summary", "Survive Imperial bunker sweeps, splice Door1/Door2 scanners into room1, scavenge Dead Drops, EMP a Laser Gate, and uncover the Water Elevator.");
+        cfg.set("arc.summary", "Survive Imperial bunker sweeps, track the live Black Market portal across %dragoncote_slums_door_count% rotating doors with Slums alley mice, scavenge Dead Drops, EMP a Laser Gate, and uncover the Water Elevator.");
 
         int idx = 1;
         addStep(cfg, "a2_s1_prisoner_bunkers", idx++, "Beneath The Sweeps", "prisoner404", "prisoner404_default",
@@ -448,7 +448,7 @@ public final class DefaultStoryContentSeeder {
                 "IRON_BARS",
                 List.of(
                         "&fKeep your head low — Imperial Patrols sweep the main Slums alleys regularly.",
-                        "&7When sirens flare, duck into &ebunker_1..10 &7and keep calm. Signal Tech &bNadia &7is cracking the rotating &cDoor1/Door2 &7scanners nearby."
+                        "&7When sirens flare, duck into a bunker and keep calm. Signal Tech &bNadia &7is mapping the &c%dragoncote_slums_door_count% rotating doorway &7scanners nearby."
                 ),
                 List.of("&eCipher shared. &7Make your way to Nadia before the scanner cycle locks."),
                 "NONE", "none", 1, 18.0,
@@ -457,12 +457,12 @@ public final class DefaultStoryContentSeeder {
 
         addStep(cfg, "a2_s2_nadia_scanners", idx++, "Breach Room One", "nadia", "nadia_default",
                 "a2_s1_prisoner_bunkers", 0, "", 0,
-                "Pass the Door1/Door2 scanners and reach the room1 Port/Blackmarket threshold.",
-                "Use /lc slums portal -> room1 arrives at lowercity 886.6, 115.0, -389.6.",
+                "Track the active doorway among %dragoncote_slums_door_count% rotating scanners and reach the Room 1 Black Market deck.",
+                "Toss an Aged Swiss Wedge to Slums alley mice to pinpoint the live doorway, or scan the %dragoncote_slums_door_count% hidden bays to reach Room 1.",
                 "REPEATER",
                 List.of(
-                        "&fDoor1 and Door2 sweep alternating corridors — step onto the live scanner block when clear to breach &bRoom 1&f.",
-                        "&7Room 1 lands straight inside the &6Spaceport & Black Market &7structure. Reach that threshold!"
+                        "&fThe Black Market portal shifts secretly between &e%dragoncote_slums_door_count% hidden doors &f— feed an &eAged Swiss Wedge &fto the alley mice to sniff out the live doorway, then step onto its scanner to breach &bRoom 1&f.",
+                        "&7Ride the unlocked hover-bike straight into the &6Spaceport & Black Market &7structure at &eRoom 1&7!"
                 ),
                 List.of("&aScanner tricked! &7Talk to &6Scavenger Rats &7near the crates to sniff out Dead Drops."),
                 "REACH_SPOT", "room1", 1, 16.0,

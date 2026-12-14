@@ -729,29 +729,66 @@ public class AbyssalCommand implements CommandExecutor, TabCompleter {
         String op = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "info";
         AbyssalTreasureService ts = manager.getTreasureService();
         switch (op) {
-            case "info", "status" -> DCMessage.sendInfo(sender, "Abyssal Buried Caches: Active=&#FFFFFF"
-                    + ts.getActiveCount() + "&#BAE6FD, FloorAnchors=&#FFFFFF" + ts.getFloorAnchorCount() + "&#BAE6FD.");
-            case "spawn" -> {
-                if (args.length >= 3 && args[2].equalsIgnoreCase("here") && sender instanceof Player p) {
-                    if (ts.spawnCacheAt(p.getLocation())) {
-                        DCMessage.sendGeneral(p, "Buried an Abyssal treasure cache at your feet.");
+            case "info", "status" -> DCMessage.sendInfo(sender, "Abyssal Treasures: Active=&#FFFFFF"
+                    + ts.getActiveCount() + "/" + Math.min(ts.getActiveTarget(), ts.getSavedSpotCount())
+                    + "&#BAE6FD, SavedSpots=&#FFFFFF" + ts.getSavedSpotCount() + "&#BAE6FD.");
+            case "wand" -> {
+                if (!(sender instanceof Player p)) return;
+                p.getInventory().addItem(ts.createTreasureWand());
+                DCMessage.sendGeneral(p, "Granted &#FACC15Abyssal Treasure Spot Wand &#0CBF93(Right-Click ground blocks in abyssal to save ~50 curated spots; Left-Click removes nearest).");
+            }
+            case "add" -> {
+                if (!(sender instanceof Player p)) return;
+                var added = ts.addSpot(p.getLocation());
+                DCMessage.sendGeneral(p, "Added Treasure Spot &#FFFFFF" + added.id() + " &#0CBF93(Total saved: &#FFFFFF" + ts.getSavedSpotCount() + "&#0CBF93).");
+            }
+            case "remove" -> {
+                if (args.length >= 3) {
+                    if (ts.removeSpot(args[2])) {
+                        DCMessage.sendWarning(sender, "Removed Treasure Spot &#FFFFFF" + args[2] + "&#FDE047.");
                     } else {
-                        DCMessage.sendWarning(p, "Could not snap a cache to Abyssal floor at your location.");
+                        DCMessage.sendError(sender, "Treasure Spot &#FFFFFF" + args[2] + " &#FCA5A5not found.");
                     }
                     return;
                 }
-                int amt = 4;
-                if (args.length >= 3) {
-                    try { amt = Math.max(1, Math.min(20, Integer.parseInt(args[2]))); } catch (NumberFormatException ignored) {}
+                if (sender instanceof Player p) {
+                    var rem = ts.removeNearestSpot(p.getLocation(), 4.5);
+                    if (rem != null) {
+                        DCMessage.sendWarning(p, "Removed nearest Treasure Spot &#FFFFFF" + rem.id() + "&#FDE047.");
+                    } else {
+                        DCMessage.sendInfo(p, "No Treasure Spot within 4.5m.");
+                    }
                 }
-                int spawned = ts.spawnCachesNow(amt);
-                DCMessage.sendGeneral(sender, "Buried &#FFFFFF" + spawned + " &#0CBF93new Abyssal floor treasure caches (Total active: &#FFFFFF" + ts.getActiveCount() + "&#0CBF93).");
+            }
+            case "list" -> {
+                var spots = ts.getSavedSpots();
+                DCMessage.sendInfo(sender, "Saved Treasure Spots (&#FFFFFF" + spots.size() + "&#BAE6FD, Active target &#FFFFFF" + ts.getActiveTarget() + "&#BAE6FD):");
+                int shown = 0;
+                for (var sp : spots.values()) {
+                    if (shown++ >= 25) {
+                        DCMessage.sendInfo(sender, " ... and &#FFFFFF" + (spots.size() - 25) + " &#BAE6FDmore.");
+                        break;
+                    }
+                    DCMessage.sendInfo(sender, " • &#FFFFFF" + sp.id() + " &#BAE6FD@ " + (int) sp.x() + "," + (int) sp.y() + "," + (int) sp.z());
+                }
+            }
+            case "spawn", "replenish" -> {
+                if (ts.getSavedSpotCount() == 0) {
+                    DCMessage.sendWarning(sender, "No saved Treasure Spots yet — place spots with &#FFFFFF/abyssal treasures wand &#FDE047first.");
+                    return;
+                }
+                int added = ts.replenishCachesToTarget();
+                DCMessage.sendGeneral(sender, "Replenished &#FFFFFF" + added + " &#0CBF93curated caches (Active: &#FFFFFF" + ts.getActiveCount() + "/" + Math.min(ts.getActiveTarget(), ts.getSavedSpotCount()) + "&#0CBF93).");
             }
             case "clear" -> {
                 int removed = ts.clearAllCaches();
-                DCMessage.sendWarning(sender, "Cleared &#FFFFFF" + removed + " &#FDE047active Abyssal treasure caches.");
+                DCMessage.sendWarning(sender, "Cleared &#FFFFFF" + removed + " &#FDE047active Abyssal treasure caches (curated spots preserved).");
             }
-            default -> DCMessage.sendHelp(sender, "Usage: &#FFFFFF/abyssal treasures <info|spawn [here|count]|clear>");
+            case "clearspots" -> {
+                int removed = ts.clearAllSpots();
+                DCMessage.sendWarning(sender, "Cleared all &#FFFFFF" + removed + " &#FDE047saved Treasure Spots.");
+            }
+            default -> DCMessage.sendHelp(sender, "Usage: &#FFFFFF/abyssal treasures <wand|list|add|remove [id]|spawn|clear|clearspots|info>");
         }
     }
 
@@ -769,7 +806,7 @@ public class AbyssalCommand implements CommandExecutor, TabCompleter {
             DCMessage.sendHelp(sender, "&#FFFFFF/" + label + " mirror <list|add|setexit|remove> ...");
             DCMessage.sendHelp(sender, "&#FFFFFF/" + label + " crystal <list|spawn|wand|tp|delete|backup|restore|addanomaly|removeanomaly|spawnwave|regenall|purgeall>");
             DCMessage.sendHelp(sender, "&#FFFFFF/" + label + " bots <status|spawn|respawn|clear>");
-            DCMessage.sendHelp(sender, "&#FFFFFF/" + label + " treasures <info|spawn [here|count]|clear>");
+            DCMessage.sendHelp(sender, "&#FFFFFF/" + label + " treasures <wand|list|add|remove [id]|spawn|clear|clearspots|info>");
             DCMessage.sendHelp(sender, "&#FFFFFF/" + label + " machine <info|scan|set...|clear...|testanim|openrefiner|opentransfer>");
             DCMessage.sendHelp(sender, "&#FFFFFF/" + label + " ray <cone|cross|list|clear>");
             DCMessage.sendHelp(sender, "&#FFFFFF/" + label + " hallucinate [child|watcher|lantern|stalker|doppelganger|peripheral]");
@@ -793,7 +830,7 @@ public class AbyssalCommand implements CommandExecutor, TabCompleter {
                 case "mirror" -> List.of("list", "add", "setexit", "link", "remove").stream().filter(s -> s.startsWith(p)).toList();
                 case "crystal" -> List.of("give", "list", "spawn", "wand", "tp", "delete", "backup", "restore", "addanomaly", "removeanomaly", "spawnwave", "regenall", "purgeall").stream().filter(s -> s.startsWith(p)).toList();
                 case "bots" -> List.of("status", "spawn", "respawn", "clear").stream().filter(s -> s.startsWith(p)).toList();
-                case "treasures" -> List.of("info", "spawn", "clear").stream().filter(s -> s.startsWith(p)).toList();
+                case "treasures" -> List.of("wand", "list", "add", "remove", "spawn", "clear", "clearspots", "info").stream().filter(s -> s.startsWith(p)).toList();
                 case "machine" -> List.of("info", "scan", "setrefiner", "settransfer", "setrealterminal",
                         "clearrefiner", "cleartransfer", "clearrealterminal", "clearall",
                         "testanim", "openrefiner", "opentransfer").stream().filter(s -> s.startsWith(p)).toList();
@@ -835,8 +872,8 @@ public class AbyssalCommand implements CommandExecutor, TabCompleter {
                 && (args[1].equalsIgnoreCase("removeanomaly") || args[1].equalsIgnoreCase("tp") || args[1].equalsIgnoreCase("delete"))) {
             return manager.getCrystalService().getAnomalySpots().keySet().stream().filter(s -> s.startsWith(p)).toList();
         }
-        if (args.length == 3 && s0.equals("treasures") && args[1].equalsIgnoreCase("spawn")) {
-            return List.of("here", "1", "4", "8").stream().filter(s -> s.startsWith(p)).toList();
+        if (args.length == 3 && s0.equals("treasures") && args[1].equalsIgnoreCase("remove")) {
+            return manager.getTreasureService().getSavedSpots().keySet().stream().filter(s -> s.startsWith(p)).toList();
         }
         return List.of();
     }
